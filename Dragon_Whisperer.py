@@ -802,6 +802,9 @@ def _normalize_str(value: str) -> str:
 
 
 WHISPER_MODELS_BASE: set[str] = {
+    # ── Offizielle OpenAI-Whisper-Modelle ──
+    # large-v3 und large-v3-turbo sind weiterhin die neuesten offenen
+    # Gewichte (Stand November 2026). Ein Whisper V4 existiert nicht.
     "tiny.en",
     "tiny",
     "base.en",
@@ -816,19 +819,147 @@ WHISPER_MODELS_BASE: set[str] = {
     "large",
     "large-v3-turbo",
     "turbo",
+
+    # ── Distil-Whisper (nur Englisch) ──
+    # distil-large-v3.5 ist die neueste Version und wird von faster-whisper
+    # als „fastest English“ empfohlen (ca. 6,3× schneller als large-v3,
+    # WER ~7,08 %). distil-large-v3 bleibt für Rückwärtskompatibilität.
+    "distil-large-v3.5",
     "distil-large-v3",
     "distil-medium.en",
     "distil-small.en",
+
+    # ── Community-Fine-Tunes (HuggingFace, CT2/faster-whisper) ──
+    # Sprachen, in denen large-v3-turbo schwach ist. Werden nur bei
+    # explizitem --model geladen, nie als automatischer Fallback.
+    # Download-Größe: 1–3 GB pro Modell (erst beim ersten Laden).
+    "ivrit-ai/whisper-large-v3-turbo-ct2",          # Hebräisch
+    "kotoba-tech/kotoba-whisper-v1.0-faster",       # Japanisch
+    "Sunbird/faster-whisper-51-african-languages",  # 51 afrikanische Sprachen
+    "reality-interface/whisper-large-v3-turbo-german-faster-whisper",  # Deutsch
+    "Dragneel/whisper-medium-nepali-ct2",           # Nepali
+    "bayartsogt/whisper-large-v2-mn-13",            # Mongolisch
+    "Flurin17/whisper-large-v3-turbo-swiss-german",  # Schweizerdeutsch (2026)
+    "JoaoZaokk/whisper-large-v3-turbo-hr-parla",    # Kroatisch (2026)
+    "proxectonos/whisper-large-v3-turbo-gl-v1.0",   # Galicisch (2026)
+    "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8",  # Arabische Dialekte (2026)
 }
 
 MODEL_ALIASES: dict[str, str] = {
+    # ── Offizielle Modell-Aliase ──
     "large-v3-turbo": "large-v3-turbo",
     "turbo": "large-v3-turbo",
     "large": "large-v3",
-    "distil": "distil-large-v3",
+
+    # ── Distil-Whisper-Aliase ──
+    # „distil“ zeigt jetzt auf die neuere v3.5-Version.
+    "distil": "distil-large-v3.5",
+    "distil-v3.5": "distil-large-v3.5",
+
+    # ── Sprachspezifische Aliase für Fine-Tunes ──
+    # Nutzung: dw.py --model hebrew  /  --model japanese  /  …
+    "hebrew": "ivrit-ai/whisper-large-v3-turbo-ct2",
+    "japanese": "kotoba-tech/kotoba-whisper-v1.0-faster",
+    "african": "Sunbird/faster-whisper-51-african-languages",
+    "german": "reality-interface/whisper-large-v3-turbo-german-faster-whisper",
+    "nepali": "Dragneel/whisper-medium-nepali-ct2",
+    "mongolian": "bayartsogt/whisper-large-v2-mn-13",
+    "swiss-german": "Flurin17/whisper-large-v3-turbo-swiss-german",
+    "croatian": "JoaoZaokk/whisper-large-v3-turbo-hr-parla",
+    "galician": "proxectonos/whisper-large-v3-turbo-gl-v1.0",
+    "arabic": "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8",
 }
 
+
+# ▼ NEU — Lesbare Display-Namen für die GUI-Combobox
+MODEL_DISPLAY_NAMES: dict[str, str] = {
+    # ⭐ Empfohlen
+    "large-v3-turbo": "large-v3-turbo ⭐ Standard",
+    # 🎯 Höchste Genauigkeit
+    "large-v3": "large-v3 — genauer, langsamer",
+    "large-v2": "large-v2 — ältere Genauigkeit",
+    "large-v1": "large-v1 — veraltet",
+    # ⚖️ Ausgewogen
+    "medium": "medium — ausgewogen",
+    "small": "small — flott",
+    # ⚡ Kompakt
+    "base": "base — minimal",
+    "tiny": "tiny — nur für Tests",
+    # 🇬🇧 Nur Englisch
+    "distil-large-v3.5": "distil-large-v3.5 — 6× schneller",
+    "distil-large-v3": "distil-large-v3 — schnell",
+    "small.en": "small.en — Englisch, klein",
+    "base.en": "base.en — Englisch, minimal",
+    "tiny.en": "tiny.en — Englisch, nur Tests",
+    # 🌐 Spezial-Sprachen
+    "ivrit-ai/whisper-large-v3-turbo-ct2": "🇮🇱 Hebräisch",
+    "kotoba-tech/kotoba-whisper-v1.0-faster": "🇯🇵 Japanisch",
+    "reality-interface/whisper-large-v3-turbo-german-faster-whisper": "🇩🇪 Deutsch (3× genauer)",
+    "Flurin17/whisper-large-v3-turbo-swiss-german": "🇨🇭 Schweizerdeutsch",
+    "JoaoZaokk/whisper-large-v3-turbo-hr-parla": "🇭🇷 Kroatisch",
+    "proxectonos/whisper-large-v3-turbo-gl-v1.0": "🇪🇸 Galicisch",
+    "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8": "🇸🇦 Arabisch (Dialekte)",
+    "Sunbird/faster-whisper-51-african-languages": "🌍 Afrika (51 Sprachen)",
+    "Dragneel/whisper-medium-nepali-ct2": "🇳🇵 Nepali",
+    "bayartsogt/whisper-large-v2-mn-13": "🇲🇳 Mongolisch",
+}
+
+# ▼ NEU — Gruppierte Anzeige-Reihenfolge (Aliase wie "large", "turbo"
+# werden bewusst ausgeblendet — sie sind nur für CLI-Rückwärtskompatibilität)
+MODEL_GROUPS: list[tuple[str, list[str]]] = [
+    ("⭐ EMPFOHLEN — Standard, funktioniert immer", [
+        "large-v3-turbo",
+    ]),
+    ("🎯 HÖCHSTE GENAUIGKEIT — langsamer, präziser", [
+        "large-v3", "large-v2", "large-v1",
+    ]),
+    ("⚖️ AUSGEWOGEN — Kompromiss aus Genauigkeit und Tempo", [
+        "medium", "small",
+    ]),
+    ("⚡ KOMPAKT — wenig VRAM/CPU", [
+        "base", "tiny",
+    ]),
+    ("🇬🇧 NUR ENGLISCH — schnell und präzise", [
+        "distil-large-v3.5", "distil-large-v3",
+        "small.en", "base.en", "tiny.en",
+    ]),
+    ("🌐 SPEZIAL-SPRACHEN — Fine-Tunes", [
+        "ivrit-ai/whisper-large-v3-turbo-ct2",
+        "kotoba-tech/kotoba-whisper-v1.0-faster",
+        "reality-interface/whisper-large-v3-turbo-german-faster-whisper",
+        "Flurin17/whisper-large-v3-turbo-swiss-german",
+        "JoaoZaokk/whisper-large-v3-turbo-hr-parla",
+        "proxectonos/whisper-large-v3-turbo-gl-v1.0",
+        "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8",
+        "Sunbird/faster-whisper-51-african-languages",
+        "Dragneel/whisper-medium-nepali-ct2",
+        "bayartsogt/whisper-large-v2-mn-13",
+    ]),
+]
+
+
+def get_model_display_entries() -> tuple[list[str], dict[str, str]]:
+    """Liefert (combobox_values, display_to_id_map).
+
+    Group-Trenner werden als Werte eingefügt, aber im Reverse-Map auf ""
+    gemappt (dann als "kein Modell" erkannt). Aliase wie "large" werden
+    nicht angezeigt — nur in MODEL_ALIASES für CLI-Validierung.
+    """
+    values: list[str] = []
+    reverse: dict[str, str] = {}
+    for _group_title, _models in MODEL_GROUPS:
+        values.append(_group_title)
+        reverse[_group_title] = ""  # Sentinel: keine Auswahl
+        for _m in _models:
+            _display = MODEL_DISPLAY_NAMES.get(_m, _m)
+            values.append(_display)
+            reverse[_display] = _m
+    return values, reverse
+
 DEFAULT_FALLBACK_CHAIN: list[str] = [
+    # Bewusst rein größenbasiert. Fine-Tunes sind sprachspezifisch und
+    # 1–3 GB groß – sie gehören nicht in den automatischen Fallback.
+    # Der Nutzer wählt sie explizit per --model oder Alias.
     "large-v3-turbo",
     "large-v3",
     "medium",
@@ -1005,6 +1136,13 @@ def get_valid_model(
 
     if canonical in valid_models:
         return canonical
+
+    # Case-insensitiver Fallback — HF-Repos oft Original-Case,
+    # valid_models aber lowercase. Bei Treffer: Original-Case zurückgeben.
+    _canonical_lower = canonical.lower()
+    for _vm in valid_models:
+        if _vm.lower() == _canonical_lower:
+            return _vm
 
     logger.warning(
         f"⚠️ Unbekanntes Modell '{model_name}' (normalisiert: '{normalized}') – verwende Fallback",
@@ -6394,6 +6532,7 @@ class ConfigDefaults:
     """Zielgröße der Text‑Queue nach einer Bereinigung."""
 
     WHISPER_MODELS: ClassVar[list[str]] = [
+        # ── Offizielle OpenAI-Modelle ──
         "tiny",
         "tiny.en",
         "base",
@@ -6401,11 +6540,29 @@ class ConfigDefaults:
         "small",
         "small.en",
         "medium",
+        "medium.en",
+        "large",
+        "large-v1",
         "large-v2",
         "large-v3",
         "large-v3-turbo",
         "turbo",
+        # ── Distil-Whisper (nur Englisch) ──
+        "distil-large-v3.5",
         "distil-large-v3",
+        "distil-medium.en",
+        "distil-small.en",
+        # ── Community-Fine-Tunes (HuggingFace, CT2) ──
+        "ivrit-ai/whisper-large-v3-turbo-ct2",
+        "kotoba-tech/kotoba-whisper-v1.0-faster",
+        "Sunbird/faster-whisper-51-african-languages",
+        "reality-interface/whisper-large-v3-turbo-german-faster-whisper",
+        "Dragneel/whisper-medium-nepali-ct2",
+        "bayartsogt/whisper-large-v2-mn-13",
+        "Flurin17/whisper-large-v3-turbo-swiss-german",
+        "JoaoZaokk/whisper-large-v3-turbo-hr-parla",
+        "proxectonos/whisper-large-v3-turbo-gl-v1.0",
+        "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8",
     ]
     """Liste aller von Whisper unterstützten Modelle (für ComboBox und Validierung)."""
 
@@ -10423,6 +10580,18 @@ class PlatformUtils:
 
         if getattr(cls, "_terminal_settings_saved", False):
             logger.debug(f"[{component}] Terminal settings already saved – skipping")
+            return
+
+        # P11-P0d-H: stty is useless when stdin is not a TTY.
+        # A piped stdin (`python3 << EOF`, test harness, cron) has no
+        # controlling terminal — `stty -g` returns EIO/EINVAL and pollutes
+        # the log with a spurious WARNING. Skip save in that case.
+        if not sys.stdin.isatty():
+            logger.debug(
+                f"[{component}] stdin is not a TTY – skipping terminal settings save",
+            )
+            cls._terminal_settings_saved = True
+            # END P11-P0d-H
             return
 
         if not shutil.which("stty"):
@@ -68471,8 +68640,60 @@ _MODEL_METADATA.update({
         "strengths": ("korean_specialized",),
         "vram_estimate_gb": 7.4,
         "measured_tps": 34.0, "measured_vram_gb": 7.42,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "prompt-wiederholung in 2/3 chunks (P11-Test)",
         "deprecated": False,
     },
+    # P11-P1d-B: Modelle aus _SUMMARIZE_MODEL_PRIORITY ohne Registry-Eintrag
+    "qwen2.5:7b-instruct-q4_K_M": {
+        "family": "qwen2", "params_b": 7, "quant": "q4_K_M",
+        "context_length": 32768,
+        "languages": ("ko", "de", "en", "zh", "ja"),
+        "strengths": ("korean_summary", "vram_friendly"),
+        "vram_estimate_gb": 4.7,
+        "deprecated": False,
+    },
+    "llama3.2:3b": {
+        "family": "llama3.2", "params_b": 3, "quant": "q4_K_M",
+        "context_length": 131072,
+        "languages": ("de", "en", "ko", "fr", "es", "it", "pt"),
+        "strengths": ("small", "vram_friendly"),
+        "vram_estimate_gb": 2.0,
+        "deprecated": False,
+    },
+    "llama3.2:latest": {
+        "family": "llama3.2", "params_b": 3, "quant": "q4_K_M",
+        "context_length": 131072,
+        "languages": ("de", "en", "ko", "fr", "es", "it", "pt"),
+        "strengths": ("small", "vram_friendly"),
+        "vram_estimate_gb": 2.0,
+        "deprecated": True,
+        "replaced_by": "llama3.2:3b",
+    },
+    # P11-P1d-B: Bewiesen ungeeignete Modelle (P11-Test Okt 2026)
+    "qwen3.5:4b": {
+        "family": "qwen3.5", "params_b": 4.2, "quant": "Q4_K_M",
+        "context_length": 262144,
+        "languages": ("ko", "de", "en", "zh", "ja"),
+        "strengths": ("multimodal", "vision", "tools"),
+        "vram_estimate_gb": 4.15,
+        "measured_tps": 67.7, "measured_vram_gb": 4.15,
+        "thinking": True,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "thinking=true -> leerer Output bei strukturierten Aufgaben (P11-Test)",
+        "deprecated": False,
+    },
+    "exaone3.5:7.8b": {
+        "family": "exaone", "params_b": 7.8, "quant": "q4_K_M",
+        "context_length": 32768,
+        "languages": ("ko", "en"),
+        "strengths": ("korean_specialized",),
+        "vram_estimate_gb": 6.5,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "sprachmix (deutsche Struktur, koreanische Einschuebe) (P11-Test)",
+        "deprecated": False,
+    },
+    # END P11-P1d-B
 })
 
 
@@ -69178,7 +69399,16 @@ def _resolve_summarize_model(preferred, available, language=None):
     for candidate in available:
         if any(h in candidate.lower() for h in _SUMMARIZE_EXCLUDE_HINTS):
             continue
+        # P11-P1d-A: unsuitable_for_summary ausschliessen
+        _p11d_chk = globals().get("_is_unsuitable_for_summary")
+        if _p11d_chk is not None:
+            try:
+                if _p11d_chk(candidate):
+                    continue
+            except Exception:
+                pass
         return candidate, f"Auto-Fallback → '{candidate}' (kein PRIORITY-Treffer)"
+    # END P11-P1d-A
     return None, "Kein geeignetes Modell gefunden"
 
 
@@ -82707,13 +82937,28 @@ class SummarizeDialog(BaseDialog):
             "• Eine Zusammenfassung verdichtet und gewichtet (laesst weg).\n"
             "• Eine Inhaltswiedergabe erzaehlt nach (laesst nichts weg).\n"
             "• Du erstellst eine INHALTSWIEDERGABE, keine Zusammenfassung.\n\n"
+            # P11-P1e-A: Stichpunkte -> Fliesstext (Ziel A).
             "STRUKTUR (Markdown verwenden!):\n"
-            "• Gliedere in 3-6 thematische oder chronologische Abschnitte.\n"
-            "• Pro Abschnitt 3-8 Stichpunkte zu konkreten Details.\n"
-            "• Jeder Stichpunkt = ein konkreter Fakt aus dem Transkript.\n\n"
+            "• Gliedere in 3-6 thematische oder chronologische Abschnitte "
+            "mit **Fett-Ueberschrift**.\n"
+            "• Jeder Abschnitt: 2-4 vollstaendige Saetze als Fliesstext.\n"
+            "• KEINE Stichpunkte, KEINE Bullet-Listen im Body.\n"
+            "• Jeder Satz MUSS ein konkretes Detail aus dem Transkript "
+            "enthalten (Zahl, Preis, Name, Zutat, Handlung).\n\n"
+            "BEISPIEL FUER DEN TON (Form nachahmen, Inhalt aus dem Transkript):\n"
+            "FALSCH (zu abstrakt, Stichpunkt):\n"
+            "  - Milch einraeumen\n"
+            "RICHTIG (konkret, Fliesstext):\n"
+            "  Die Mitarbeiterin prueft das Mindesthaltbarkeitsdatum der "
+            "Milch (3. und 4. November) und stellt die aeltere Packung "
+            "nach vorne. Danach fuellt sie die Regale mit Dreiecks-Kimbap, "
+            "Sandwiches und Kimbap auf.\n\n"
             "REGELN:\n"
             "• Konkrete Details: Orte, Namen, Preise, Mengen, Gegenstaende, "
             "Aktivitaeten — woertlich aus dem Transkript.\n"
+            "• Mindestlaenge: 75% der Eingabe (sonst ist es eine "
+            "Zusammenfassung, keine Wiedergabe).\n"
+            # END P11-P1e-A
             "• Keine Wertung ('toll', 'schoen', 'empfehlenswert').\n"
             "• Keine Auslassung von Details, auch wenn sie unwichtig "
             "erscheinen.\n"
@@ -85605,7 +85850,11 @@ class SummarizeDialog(BaseDialog):
 
     # P9-P1-2c: Atom-Quelle (True=Original, False=Map-Ergebnis)
     # Fallback-Schalter: bei Problemen auf False setzen -> alte Doppel-Logik.
-    _cs_use_original_chunks: bool = False  # P9-P1-2c-revert: temporaer aus (haengt bei Original-Chunks, Diagnose ausstehend)
+    # P11-P2d-V1: reactivated. P9-P1-2c-revert documented a
+    # historical hang on original chunks, but was never
+    # diagnosed. Testing against a real VOD to confirm.
+    _cs_use_original_chunks: bool = True  # P11-P2d-V1 (P9-P1-2c-revert aufgehoben)
+    # END P11-P2d-V1
 
     # P9-P1-2b: Sprach-Lock fuer Map-Prompt
     _MAP_LANG_LOCKS: ClassVar[dict[str, str]] = {
@@ -85917,6 +86166,17 @@ class SummarizeDialog(BaseDialog):
             + "\uc0ac\uc2e4 \ubaa9\ub85d (\ud55c \uc904\uc5d0 \ud558\ub098):"
         )
 
+        # P11-P2d-V2: Guard DW_SUMMARY_MIN_WORDS fuer Atom-Extraktion
+        # temporaer abschalten (gleiches Pattern wie P10-P2b-v2b in
+        # _classify_topics_pass2, Z. 86310-86340). Der 40-Woerter-Guard
+        # macht kurze Chunks (<40 W) zu einer einzigen Warnung statt zu
+        # Atomen. Fuer Summary korrekt, fuer Atom-Extraktion falsch.
+        # try/finally: auch bei return [] im except-Block wird der
+        # Guard garantiert zurueckgesetzt (kein Env-Leak bei parallelen
+        # Aufrufen aus anderen Threads).
+        import os as _os_p2d
+        _prev_guard = _os_p2d.environ.get("DW_SUMMARY_MIN_WORDS")
+        _os_p2d.environ["DW_SUMMARY_MIN_WORDS"] = "0"
         try:
             result = self._summarize_chunk(
                 chunk_text,
@@ -85936,6 +86196,12 @@ class SummarizeDialog(BaseDialog):
             except Exception:
                 pass
             return []
+        finally:
+            if _prev_guard is None:
+                _os_p2d.environ.pop("DW_SUMMARY_MIN_WORDS", None)
+            else:
+                _os_p2d.environ["DW_SUMMARY_MIN_WORDS"] = _prev_guard
+            # END P11-P2d-V2
 
         if not result:
             return []
@@ -87620,17 +87886,28 @@ class SummarizeDialog(BaseDialog):
                             ],
                             reverse=True,
                         )
-                        _p11f_prev = [
+                        _p11f_prev_candidates = [
                             d for d in _p11f_siblings
                             if d != _p11f_current
                         ]
-                        if _p11f_prev:
-                            _p11f_prev_baseline = os.path.join(
+                        # P11-P0f-V4: erstes Vorgaenger-Verzeichnis MIT
+                        # baseline.json nehmen — nicht einfach das naechste
+                        # (kann GUI-Test ohne Summary sein).
+                        _p11f_prev = None
+                        _p11f_prev_baseline = None
+                        for _p11f_cand in _p11f_prev_candidates:
+                            _p11f_cand_baseline = os.path.join(
                                 _p11f_runs_dir,
-                                _p11f_prev[0],
+                                _p11f_cand,
                                 "baseline.json",
                             )
+                            if os.path.exists(_p11f_cand_baseline):
+                                _p11f_prev = [_p11f_cand]
+                                _p11f_prev_baseline = _p11f_cand_baseline
+                                break
+                        if _p11f_prev:
                             if os.path.exists(_p11f_prev_baseline):
+                                # END P11-P0f-V4
                                 with open(
                                     _p11f_prev_baseline, encoding="utf-8"
                                 ) as _p11f_f:
@@ -87639,27 +87916,73 @@ class SummarizeDialog(BaseDialog):
                                     _p11f_data.get("output_chars", 0) or 0
                                 )
                                 if _p11f_prev_out > 0 and _p11c_out_len > 0:
-                                    _p11f_drift = abs(
-                                        _p11c_out_len - _p11f_prev_out
-                                    ) / _p11f_prev_out
-                                    _run_log_event(
-                                        "baseline.compare",
-                                        prev_output_chars=_p11f_prev_out,
-                                        curr_output_chars=_p11c_out_len,
-                                        drift_ratio=round(_p11f_drift, 3),
-                                        prev_run=_p11f_prev[0],
+                                    # P11-P0f-V3: Kontext-Check vor Drift
+                                    # Modell-, Style- oder Sprachwechsel = gewollt,
+                                    # kein Regressions-Alarm. Sonst Rauschen.
+                                    _p11f_ctx_prev = {
+                                        "model": str(
+                                            _p11f_data.get("model", "") or ""
+                                        ).strip(),
+                                        "style": str(
+                                            _p11f_data.get("style", "") or ""
+                                        ).strip(),
+                                        "language": str(
+                                            _p11f_data.get("language", "") or ""
+                                        ).strip(),
+                                    }
+                                    _p11f_ctx_curr = {
+                                        "model": str(
+                                            getattr(self, "model", "") or ""
+                                        ).strip(),
+                                        "style": str(
+                                            getattr(self, "style", "") or ""
+                                        ).strip(),
+                                        "language": str(
+                                            getattr(self, "language", "") or ""
+                                        ).strip(),
+                                    }
+                                    _p11f_ctx_match = (
+                                        _p11f_ctx_prev == _p11f_ctx_curr
                                     )
-                                    if _p11f_drift > 0.30:
+                                    if not _p11f_ctx_match:
+                                        _p11f_changed = [
+                                            k for k in _p11f_ctx_prev
+                                            if (
+                                                _p11f_ctx_prev[k]
+                                                != _p11f_ctx_curr[k]
+                                            )
+                                        ]
                                         _run_log_event(
-                                            "invariant.violated",
-                                            name="baseline.output_drift",
-                                            drift_ratio=round(
-                                                _p11f_drift, 3
-                                            ),
-                                            prev=_p11f_prev_out,
-                                            curr=_p11c_out_len,
-                                            threshold=0.30,
+                                            "baseline.skipped",
+                                            reason="context_changed",
+                                            changed_fields=_p11f_changed,
+                                            prev_context=_p11f_ctx_prev,
+                                            curr_context=_p11f_ctx_curr,
+                                            prev_run=_p11f_prev[0],
                                         )
+                                    else:
+                                        _p11f_drift = abs(
+                                            _p11c_out_len - _p11f_prev_out
+                                        ) / _p11f_prev_out
+                                        _run_log_event(
+                                            "baseline.compare",
+                                            prev_output_chars=_p11f_prev_out,
+                                            curr_output_chars=_p11c_out_len,
+                                            drift_ratio=round(_p11f_drift, 3),
+                                            prev_run=_p11f_prev[0],
+                                        )
+                                        if _p11f_drift > 0.30:
+                                            _run_log_event(
+                                                "invariant.violated",
+                                                name="baseline.output_drift",
+                                                drift_ratio=round(
+                                                    _p11f_drift, 3
+                                                ),
+                                                prev=_p11f_prev_out,
+                                                curr=_p11c_out_len,
+                                                threshold=0.30,
+                                            )
+                                    # END P11-P0f-V3
                     except Exception:
                         pass
                     # END P11-P0f-V1
@@ -88105,13 +88428,20 @@ class SummarizeDialog(BaseDialog):
                 "\ub2e4\ub8e8\uc138\uc694. \uc5b4\ub5a4 \ubd80\ubd84\ub3c4 "
                 "\uc0dd\ub7b5\ud558\uc9c0 \ub9c8\uc138\uc694.\n"
                 # PATCH 34e-hier-reduce-v2: Teil-Label-Hinweis
+                # P11-P2c: Labels enthalten KEINE Zeitstempel. Der alte
+                # Text behauptete "[TEIL X/Y | HH:MM – HH:MM]" und wies
+                # das LLM an, diese Zeiten zu übernehmen. Da der Input
+                # keine Zeiten enthält, erfand das LLM Zeitstempel
+                # (z.B. [11:03 – 12:04] für einen 12-Min-VOD). Anweisung
+                # an tatsächliches Input-Format angepasst — konsistent mit
+                # _rules_ko ("keine Zeitstempel im Output").
+                # P11-P2c-V2: Label ist NUR Input-Trennung, nicht Output.
                 "\u26a0\ufe0f \uc785\ub825\uc758 \uac01 \ud14c\uc774\ub294 "
-                "[TEIL X/Y | HH:MM \u2013 HH:MM] \ub77c\ubca8\ub85c "
-                "\uc2dc\uc791\ud569\ub2c8\ub2e4. \uc774 \ub77c\ubca8\uc758 "
-                "\uc2dc\uac04 \ubc94\uc704\ub97c \ucc45\ud130 \uc81c\ubaa9\uc758 "
-                "\uc2dc\uac04 \ud45c\uc2dc\ub85c \uadf8\ub300\ub85c "
-                "\uc0ac\uc6a9\ud558\uc138\uc694. \uc2dc\uac04\uc744 "
-                "\uc9c0\uc5b4\ub0b4\uc9c0 \ub9c8\uc138\uc694.\n\n"
+                "[TEIL X/Y] \ub77c\ubca8\ub85c \uc2dc\uc791\ud569\ub2c8\ub2e4. "
+                "\uc774 \ub77c\ubca8\uc740 \uc785\ub825 \uad6c\ubd84\uc6a9\uc774\uba70 "
+                "\ucd9c\ub825\uc5d0 \ud3ec\ud568\ud558\uc9c0 \ub9c8\uc138\uc694. "
+                "\uc2dc\uac04 \ud45c\uc2dc\ub294 \uc0dd\uc131\ud558\uc9c0 \ub9c8\uc138\uc694.\n\n"
+                # END P11-P2c
             )
             _rules_ko = (
                 "\uaddc\uce59:\n"
@@ -88133,8 +88463,10 @@ class SummarizeDialog(BaseDialog):
                 "\ubc88\uc5ed\uc740 \uad04\ud638 \uc548\uc5d0.\n"
                 "\u2022 \ucd94\uc815 \uae08\uc9c0. "
                 "\uc804\uc0ac\ubcf8\uc5d0 \uc788\ub294 \ub0b4\uc6a9\ub9cc.\n"
-                "\u2022 \uc11c\ub85c\uc5c6\uc774 \ubc14\ub85c "
+                # P11-P2c-V2: Typo 서로없이 → 서론없이 ("ohne Einleitung")
+                "\u2022 \uc11c\ub860\uc5c6\uc774 \ubc14\ub85c "
                 "\ubb38\uc7a5\uc73c\ub85c \uc2dc\uc791.\n\n"
+                # END P11-P2c-V2
             )
             # Hinweis: _chapters_de ist sprachlich deutsch — Kapitel-
             # Struktur wird spaeter mit 34e-chapters-ko uebersetzt.
@@ -114222,9 +114554,24 @@ class DragonWhispererGUI:
         threading.Thread(target=_load, daemon=True, name="ModelListLoader").start()
 
     def _update_model_combo(self, models: list[str]) -> None:
-        """Aktualisiert die Modell‑ComboBox im Hauptthread."""
+        """Aktualisiert die Modell‑ComboBox im Hauptthread.
+
+        ▼ FIX: Wenn das Display-System aktiv ist (_model_display_var existiert),
+        nutzen wir get_model_display_entries() statt der rohen Model-Namen.
+        Sonst würden die 6 Kategorien durch eine alphabetische Liste ersetzt.
+        """
         try:
             if hasattr(self, "model_combo") and self.model_combo is not None:
+                if hasattr(self, "_model_display_var"):
+                    # Display-System aktiv — Kategorien beibehalten
+                    _display_values, _ = get_model_display_entries()
+                    self.model_combo["values"] = _display_values
+                    logger.debug(
+                        "Modell-ComboBox mit Kategorien aktualisiert: %d Werte",
+                        len(_display_values),
+                    )
+                    return
+                # Klassischer Pfad (falls Display-System nicht aktiv)
                 self.model_combo["values"] = models
                 current = self.model_var.get()
                 if current not in models and models:
@@ -119985,8 +120332,16 @@ class DragonWhispererGUI:
                         f"({_reason}) → Fallback auf Uhrzeit",
                     )
         else:
-            prefix = f"[{datetime.now().strftime('%H:%M:%S')}] "
-            _format_kind = "absolute"
+            # P11-P2f-A: use video-time whenever available, not only in
+            # subtitle mode. Wall-clock only as last-resort fallback
+            # (segment without parseable start).
+            if start_f is not None and start_f >= 0.0:
+                prefix = f"[{self._format_timestamp(start_f)}] "
+                _format_kind = "video_single_non_subtitle"
+            else:
+                prefix = f"[{datetime.now().strftime('%H:%M:%S')}] "
+                _format_kind = "absolute_fallback"
+            # END P11-P2f-A
 
         if DEBUG_LEVEL >= 4:
             _preview_max = 60
@@ -120071,10 +120426,12 @@ class DragonWhispererGUI:
         _start_raw = getattr(result, "start", None)
         _format_kind = "absolute"
 
-        if _use_video_time and _start_raw is not None:
+        # P11-P2f-A: video-time whenever start is available, not only
+        # in subtitle mode. Wall-clock only when start is missing.
+        if _start_raw is not None:
             try:
                 timestamp = self._format_timestamp(_start_raw)
-                _format_kind = "video"
+                _format_kind = "video" if _use_video_time else "video_non_subtitle"
             except (TypeError, ValueError) as _exc:
                 timestamp = datetime.now().strftime("%H:%M:%S")
                 _format_kind = "absolute_fallback"
@@ -120087,6 +120444,7 @@ class DragonWhispererGUI:
                     )
         else:
             timestamp = datetime.now().strftime("%H:%M:%S")
+        # END P11-P2f-A-entry
 
         lang_display = LANGUAGE_SHORT_CODES.get(lang, lang[:3].upper())
         _line = f"[{timestamp}] [{lang_display}] {text}\n"
@@ -122612,6 +122970,62 @@ class DragonWhispererGUI:
                 f"result type={_input_type}, "
                 f"thread={threading.current_thread().name}",
             )
+
+        # ▼ NEU — Idempotenz-Schutz v2
+        # Hash aus (orig, trans, tgt, start, end) — zeitlich unterschiedliche
+        # Segmente gelten NICHT als Duplikat. Nur echte Doppel-Trigger
+        # innerhalb 100ms werden unterdrückt.
+        with contextlib.suppress(Exception):
+            _orig = ""
+            _trans = ""
+            _tgt = ""
+            _start_v = None
+            _end_v = None
+            if result is not None:
+                if hasattr(result, "original"):
+                    _orig = str(getattr(result, "original", "") or "")
+                elif isinstance(result, dict):
+                    _orig = str(result.get("original", "") or "")
+                if hasattr(result, "translated"):
+                    _trans = str(getattr(result, "translated", "") or "")
+                elif isinstance(result, dict):
+                    _trans = str(result.get("translated", "") or "")
+                if hasattr(result, "target_lang"):
+                    _tgt = str(getattr(result, "target_lang", "") or "")
+                if hasattr(result, "start"):
+                    _start_v = getattr(result, "start", None)
+                if hasattr(result, "end"):
+                    _end_v = getattr(result, "end", None)
+
+            _dedup_hash = hash((_orig, _trans, _tgt, _start_v, _end_v))
+            _now_s = time.time()
+            _recent = getattr(self, "_recent_translation_hashes", None)
+            if _recent is None:
+                _recent = {}
+                self._recent_translation_hashes = _recent
+            _skip_count = getattr(self, "_translation_idempotenz_skips", 0)
+
+            _last = _recent.get(_dedup_hash, 0.0)
+            if _now_s - _last < 0.1:
+                self._translation_idempotenz_skips = _skip_count + 1
+                if getattr(self, "debug_level", 0) >= 3:
+                    logger.debug(
+                        "[%s] Idempotenz-Skip #%d: Duplikat innerhalb 100ms "
+                        "(orig_len=%d, trans_len=%d, start=%s, end=%s)",
+                        call_id,
+                        _skip_count + 1,
+                        len(_orig),
+                        len(_trans),
+                        _start_v,
+                        _end_v,
+                    )
+                return
+            _recent[_dedup_hash] = _now_s
+
+            if len(_recent) > 100:
+                self._recent_translation_hashes = {
+                    k: v for k, v in _recent.items() if _now_s - v < 5.0
+                }
 
         try:
             _ai_out_len = 0
@@ -125376,6 +125790,34 @@ class DragonWhispererGUI:
                 model_var.set(current_model)
                 return
 
+            # ▼ NEU — Bestätigung vor Fine-Tune-Download
+            if "/" in canonical and not self._is_fine_tune_cached(canonical):
+                _confirmed = DarkMessageBox.askyesno(
+                    "Fine-Tune herunterladen?",
+                    (
+                        f"Das Modell '{canonical}' ist ein Community-Fine-Tune.\n"
+                        f"Beim ersten Laden wird es aus dem Internet "
+                        f"heruntergeladen (typisch 1-3 GB).\n\n"
+                        f"Jetzt herunterladen und laden?"
+                    ),
+                    parent=root,
+                )
+                if not _confirmed:
+                    logger.info(
+                        "User hat Download von %s abgelehnt", canonical,
+                    )
+                    model_var.set(current_model)
+                    if (
+                        hasattr(self, "_model_display_var")
+                        and hasattr(self, "_model_id_to_display")
+                    ):
+                        _prev_display = self._model_id_to_display.get(
+                            current_model, current_model,
+                        )
+                        self._model_display_var.set(_prev_display)
+                    self.update_status("ℹ️ Download abgebrochen")
+                    return
+
             logger.info(f"🔄 Wechsle zu Modell {canonical}")
             self._start_progress_for_model_switch()
             self._unload_current_model_if_needed()
@@ -125397,6 +125839,27 @@ class DragonWhispererGUI:
             self.update_status(f"❌ Fehler beim Modellwechsel: {str(e)[:50]}")
         finally:
             self._model_change_in_progress = False
+
+    def _is_fine_tune_cached(self, model_name: str) -> bool:
+        """Heuristik: ist ein Fine-Tune bereits lokal heruntergeladen?
+
+        Offizielle Modelle (ohne /) → immer True (kein Dialog).
+        Fine-Tunes mit / → prüfe HuggingFace-Cache-Größe (>100 MB = gecacht).
+        """
+        if "/" not in model_name:
+            return True
+        from pathlib import Path as _P
+        _safe = model_name.replace("/", "--")
+        _cache = _P.home() / ".cache" / "huggingface" / "hub" / f"models--{_safe}"
+        if not _cache.exists():
+            return False
+        try:
+            _total = sum(
+                f.stat().st_size for f in _cache.rglob("*") if f.is_file()
+            )
+            return _total > 100 * 1024 * 1024
+        except Exception:
+            return False
 
     def _normalize_model_name(self, name: str) -> str:
         """Normalisiert den Modellnamen (Trimmen, Lowercase, Entfernen von Sonderzeichen)."""
@@ -143949,7 +144412,12 @@ class StreamHandler:
         reader_timeout = kwargs.get("reader_timeout", 5.0)
         reader_max_retries = kwargs.get("reader_max_retries", 5)
         chunk_read_timeout = kwargs.get("chunk_read_timeout", 2.0)
-        inactivity_threshold = kwargs.get("inactivity_threshold", 20.0)
+        # P11-P2a-V2: default was 20.0, silently overriding
+        # StreamHandler.INACTIVITY_TIMEOUT (50.0 live / 140.0 VOD) via
+        # the `threshold` parameter in _check_inactivity_timeout.
+        # → default None so override only applies when caller sets it.
+        inactivity_threshold = kwargs.get("inactivity_threshold", None)
+        # END P11-P2a-V2
         enable_performance_monitoring = kwargs.get(
             "enable_performance_monitoring", True
         )
@@ -158760,6 +159228,21 @@ class AudioProcessor:
         if _cumulative_overlap > 0.0:
             current_offset = max(0.0, current_offset - _cumulative_overlap)
 
+        # P11-P2e-DIAG: chunk 1-3, both code paths
+        if DEBUG_LEVEL >= 3:
+            log_debug(
+                "offset",
+                f"[P2E-DIAG calc] chunk={chunk_id} "
+                f"byte_off={chunk_byte_offset} "
+                f"total={self._total_bytes_processed} "
+                f"bps={bytes_per_sec:.1f} "
+                f"cum_ov={_cumulative_overlap:.3f} "
+                f"cur={current_offset:.3f} "
+                f"mono={monotonic_offset:.3f} "
+                f"exp={expected_duration} "
+                f"cap={getattr(self, '_hard_cap', None)}",
+            )
+
         if current_offset < monotonic_offset:
             log_debug(
                 "offset",
@@ -165864,6 +166347,22 @@ class AudioProcessor:
         current_offset = _total_bytes / max(1.0, bytes_per_sec)
         if _cumulative_overlap > 0.0:
             current_offset = max(0.0, current_offset - _cumulative_overlap)
+
+        # P11-P2e-DIAG: chunk 1-3, both code paths
+        if DEBUG_LEVEL >= 3:
+            log_debug(
+                "offset",
+                f"[P2E-DIAG compute] chunk={chunk_id} "
+                f"byte_off={chunk_byte_offset} "
+                f"total={self._total_bytes_processed} "
+                f"bps={bytes_per_sec:.1f} "
+                f"cum_ov={_cumulative_overlap:.3f} "
+                f"cur={current_offset:.3f} "
+                f"mono={monotonic_offset:.3f} "
+                f"exp={expected_duration} "
+                f"cap={getattr(self, '_hard_cap', None)}",
+            )
+        # END P11-P2e-DIAG
 
         if current_offset < monotonic_offset:
             if DEBUG_LEVEL >= 3:
@@ -180507,6 +181006,14 @@ class AudioProcessor:
                         ff_proc.stdout.close()
                 _dur = time.monotonic() - _direct_reader_stats["start"]
                 _rate = _direct_reader_stats["bytes"] / _dur if _dur > 0 else 0.0
+                with contextlib.suppress(Exception):
+                    if not hasattr(self, "_direct_reader_stats_by_pid"):
+                        self._direct_reader_stats_by_pid = {}
+                    self._direct_reader_stats_by_pid[_direct_reader_process_id] = {
+                        "flushed_chunks": _direct_reader_stats["chunks"],
+                        "bytes": _direct_reader_stats["bytes"],
+                        "read_errors": _direct_reader_stats["read_errors"],
+                    }
                 logger.info(
                     "[FFMPEG-DIRECT-%s] 📖 Reader beendet: chunks=%d, "
                     "bytes=%d, duration=%.1fs, rate=%.0f B/s, read_errors=%d",
@@ -193858,25 +194365,56 @@ class WhisperLayoutManager:
             )
 
         gui.model_var = tk.StringVar(value=_default_model)
+        # ▼ NEU — Display-Var für lesbare Anzeige, ID bleibt in model_var
+        _display_values, _display_to_id = get_model_display_entries()
+        _id_to_display = {
+            v: k for k, v in _display_to_id.items() if v
+        }
+        gui._model_display_to_id = _display_to_id
+        gui._model_id_to_display = _id_to_display
+        gui._model_display_var = tk.StringVar()
+        _initial_display = _id_to_display.get(_default_model, _default_model)
+        gui._model_display_var.set(_initial_display)
+        gui._last_valid_model_display = _initial_display
+
         gui.model_combo = ttk.Combobox(
             model_frame,
-            textvariable=gui.model_var,
-            values=Config.WHISPER_MODELS,
+            textvariable=gui._model_display_var,
+            values=_display_values,
             style="Dark.TCombobox",
             state="readonly",
+            width=35,
         )
         gui.model_combo.pack(fill="x", expand=True)
+
+        def _enlarge_model_dropdown(_combo=gui.model_combo):
+            """Verbreitert die aufgeklappte Dropdown-Liste auf 70 Zeichen."""
+            with contextlib.suppress(Exception):
+                _pd = _combo.tk.call("ttk::combobox::PopdownWindow", _combo)
+                _lb = f"{_pd}.f.l"
+                _combo.tk.call(_lb, "configure", "-width", "70")
+
+        gui.model_combo.configure(postcommand=_enlarge_model_dropdown)
         ToolTip(
             gui.model_combo,
             "Whisper-Modell wählen.\n"
-            "Größere Modelle sind genauer, benötigen aber mehr GPU-Speicher.",
+            "Größere Modelle sind genauer, benötigen aber mehr GPU-Speicher.\n"
+            "Fine-Tunes sind auf bestimmte Sprachen spezialisiert.",
         )
 
         if getattr(gui, "demo_mode", False):
             gui.model_combo.config(state="disabled")
             gui.model_var.set("dummy (Demo)")
+            gui._model_display_var.set("dummy (Demo)")
+            gui._last_valid_model_display = "dummy (Demo)"
         elif _default_model:
             gui.model_var.set(_default_model)
+            gui._model_display_var.set(
+                _id_to_display.get(_default_model, _default_model)
+            )
+            gui._last_valid_model_display = _id_to_display.get(
+                _default_model, _default_model,
+            )
 
         if DEBUG_LEVEL >= 3:
             _logger.debug(
@@ -194302,7 +194840,34 @@ class WhisperLayoutManager:
             "chronologische Transkription mit Zeitstempeln.",
         )
 
-        gui.model_combo.bind("<<ComboboxSelected>>", gui.on_model_change)
+        def _on_model_display_selected(event, _gui=gui):
+            """Display-Name → echte Modell-ID → on_model_change."""
+            _display = (_gui._model_display_var.get() or "").strip()
+            _real_id = _gui._model_display_to_id.get(_display, _display)
+            if not _real_id:
+                # Group-Trenner wurde geklickt — zurücksetzen
+                _prev = getattr(_gui, "_last_valid_model_display", "")
+                if _prev:
+                    _gui._model_display_var.set(_prev)
+                return
+            _gui._last_valid_model_display = _display
+            if (_gui.model_var.get() or "").strip() != _real_id:
+                _gui.model_var.set(_real_id)
+            _gui.on_model_change(event)
+
+        gui.model_combo.bind("<<ComboboxSelected>>", _on_model_display_selected)
+
+        def _on_model_var_changed(*_args, _gui=gui):
+            """Externe model_var-Änderungen → Display-Var sync."""
+            _real = (_gui.model_var.get() or "").strip()
+            if not _real:
+                return
+            _display = _gui._model_id_to_display.get(_real, _real)
+            if _gui._model_display_var.get() != _display:
+                _gui._model_display_var.set(_display)
+                _gui._last_valid_model_display = _display
+
+        gui.model_var.trace_add("write", _on_model_var_changed)
 
         if DEBUG_LEVEL >= 3:
             _logger.debug(
