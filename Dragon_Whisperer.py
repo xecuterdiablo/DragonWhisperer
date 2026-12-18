@@ -38949,6 +38949,10 @@ class YtDlpHelper:
         logger = logging.getLogger("dragon")
         debug = DEBUG_LEVEL >= 2
         extraction_id = f"{int(time.time() * 1000)}"
+        logger.error(
+            f"[DIAG-2] _start_ffmpeg_direct AUFGERUFEN: "
+            f"audio_url={audio_url[:80]!r}, is_live={is_live}"
+        )
 
         if not hasattr(cls, "_audio_url_cache"):
             cls._audio_url_cache = {}
@@ -45485,7 +45489,7 @@ class FFmpegManager:
 
             self.read_thread = None
             self.read_stop = None
-            self.read_buffer = b""
+            self.read_buffer = bytearray()  # [FIX-v14] war b""
             self.current_read_future = None
             self.adaptive_timeout = None
             self.watermark_level = 0.0
@@ -45972,7 +45976,7 @@ class FFmpegManager:
 
             self.read_thread = None
             self.read_stop = None
-            self.read_buffer = b""
+            self.read_buffer = bytearray()  # [FIX-v14] war b""
             self.stderr_thread = None
             self.stop_stderr = _threading.Event()
             self.yt_stderr_thread = None
@@ -46210,7 +46214,7 @@ class FFmpegManager:
         cookies_browser: str | None = None,
         cookies_file: str | None = None,
         cookies_string: str | None = None,
-        queue_maxsize: int = 100,
+        queue_maxsize: int = 2000,  # [FIX-v30] war 100 – Queue nicht mehr voll
         yt_timeout: int | None = None,
         ffmpeg_timeout: int | None = None,
         extra_yt_args: list[str] | None = None,
@@ -46284,7 +46288,7 @@ class FFmpegManager:
         cookies_browser: str | None = None,
         cookies_file: str | None = None,
         cookies_string: str | None = None,
-        queue_maxsize: int = 100,
+        queue_maxsize: int = 2000,  # [FIX-v30] war 100 – Queue nicht mehr voll
         yt_timeout: int | None = None,
         ffmpeg_timeout: int | None = None,
         extra_yt_args: list[str] | None = None,
@@ -46299,6 +46303,30 @@ class FFmpegManager:
         """Eigentliche Implementierung des Pipe-Modus (yt-dlp | ffmpeg).
         # VRAM-Idle-Unload canceln vor Stream-Start (Race-Schutz)
         """
+        # [FIX-v17] original_url für HLS-URLs
+        # HLS-URLs (ttvnw.net, googlevideo.com) sind zeitlich signiert.
+        # yt-dlp braucht die Original-Seiten-URL für HLS-Refresh.
+        _orig_url_v17 = kwargs.get("original_url")
+        if (
+            _orig_url_v17
+            and isinstance(_orig_url_v17, str)
+            and video_url
+            and isinstance(video_url, str)
+        ):
+            _vl_v17 = video_url.lower()
+            if (
+                "ttvnw.net" in _vl_v17
+                or ".m3u8" in _vl_v17
+                or "googlevideo.com" in _vl_v17
+            ):
+                import logging as _log_v17
+                _log_v17.getLogger("dragon").error(
+                    "[PIPE] 🔗 original_url aktiviert: %s → %s",
+                    video_url[:80],
+                    _orig_url_v17[:80],
+                )
+                video_url = _orig_url_v17
+        # [FIX-v17] ENDE
         import contextlib
         import errno
         import logging
@@ -46311,9 +46339,11 @@ class FFmpegManager:
         import time
         from urllib.parse import urlparse
 
-        _READ_BLOCK_SIZE = 131_072
+        # [FIX-v30] Kleinere Chunks (64 KB) für schnellere Reaktion
+        #   (vorher: 128 KB Read-Block, 320 KB Chunk → 10s Verzögerung bei 32 KB/s)
+        _READ_BLOCK_SIZE = 65_536
         _POLL_INTERVAL_S = 0.1
-        _DEFAULT_CHUNK_BYTES = 320_000
+        _DEFAULT_CHUNK_BYTES = 65_536
         _MIN_FLUSH_BYTES = 3_200
         _MAX_BUFFER_BYTES = 4 * 1024 * 1024
         _QUEUE_PUT_TIMEOUT_S = 1.0
@@ -46481,12 +46511,49 @@ class FFmpegManager:
                         pass
 
                     _ls = stripped.lstrip()
+                    # [FIX-v27] ffmpeg-spezifische Fehler erkennen
+                    _ffmpeg_error_patterns = (
+                        "Error opening input",
+                        "Error reading from pipe",
+                        "Invalid data found",
+                        "Could not find codec",
+                        "Task finished with error",
+                        "Error muxing a packet",
+                        "Error submitting a packet",
+                        "Broken pipe",
+                        "Conversion failed",
+                        "pipe:0: Invalid data",
+                        "No such file or directory",
+                        "Unknown encoder",
+                        "Decoder not found",
+                        "Option not found",
+                        "Error while decoding",
+                        "header missing",
+                        "moov atom not found",
+                        "non-existing PPS",
+                        "Timestamps are unset",
+                        "Could not write header",
+                        "Packet mismatch",
+                    )
+                    _is_ffmpeg_error = (
+                        label == "ffmpeg"
+                        and any(pat in stripped for pat in _ffmpeg_error_patterns)
+                    )
                     _is_error = (
                         _ls.startswith("ERROR:")
                         or _ls.startswith("Traceback (most recent call last)")
                         or bool(_RE_PYERR.match(_ls))
+                        or _is_ffmpeg_error
                     )
                     _is_warning = _ls.startswith("WARNING:") and not _is_error
+                    # [FIX-v27] ffmpeg-Ausgaben IMMER auf WARNING-Level zeigen
+                    #   (nicht nur Fehler – bei Diagnose wollen wir alles sehen)
+                    _ffmpeg_all = (
+                        label == "ffmpeg"
+                        and not _is_error
+                        and not _is_warning
+                        and debug_level <= 0
+                    )
 
                     if _is_error and _was_user_stop(30.0):
                         for _pat in (
@@ -46538,9 +46605,27 @@ class FFmpegManager:
 
                     if _log_everything:
                         logger.debug("[%s stderr] %s", label, stripped)
+                    # [FIX-v27] ffmpeg-Ausgaben sichtbar machen
+                    if _ffmpeg_all:
+                        logger.warning("[%s stderr] %s", label, stripped)
+                    # [FIX-v16] yt-dlp stderr IMMER zeigen (Diagnose)
+                    if label == "yt-dlp" and debug_level <= 0:
+                        logger.info("[%s stderr] %s", label, stripped)
             except Exception:
                 pass
             finally:
+                # [FIX-v26] yt-dlp stderr FINAL-Log (alle Zeilen)
+                try:
+                    if label == "yt-dlp":
+                        _buf26 = getattr(proc, "_drained_stderr_lines", None)
+                        if _buf26:
+                            logger.error(
+                                "[%s stderr FINAL] %d Zeilen:\n%s",
+                                label, len(_buf26),
+                                "\n".join(str(x) for x in _buf26[-30:]),
+                            )
+                except Exception:
+                    pass
                 with contextlib.suppress(Exception):
                     proc.stderr.close()
 
@@ -47305,17 +47390,75 @@ class FFmpegManager:
             if extra_yt_args:
                 cmd.extend(extra_yt_args)
             if is_live and not getattr(self, "_is_vod_playback", False):
-                cmd.extend(["--wait-for-video", "10"])
-                if not _is_youtube:
-                    cmd.append("--hls-use-mpegts")
-                    cmd.append("--hls-prefer-native")
+                # [FIX-v26] --wait-for-video plattformabhängig
+                _wait_sec = 15
+                _vl_wait = video_url.lower() if video_url else ""
+                if any(_p in _vl_wait for _p in ("twitch.tv", "ttvnw.net")):
+                    _wait_sec = 20
+                elif any(_p in _vl_wait for _p in ("tiktok.com", "tiktokcdn")):
+                    _wait_sec = 10
+                cmd.extend(["--wait-for-video", str(_wait_sec)])
+                # [FIX-v26] --hls-use-mpegts und --hls-prefer-native ENTFERNT
+                #   Diese Flags verursachten bei Twitch Datenstopp nach ~11s.
+                # [FIX-v34] FIX-v26-Log: ERROR → DEBUG
+                logger.debug(
+                    "[PIPE][FIX-v26] yt-dlp wait_for_video=%ds, hls_flags=aus "
+                    "(url=%s)",
+                    _wait_sec, _vl_wait[:80],
+                )
             if user_agent:
                 cmd.extend(["--user-agent", user_agent])
             if add_headers:
                 for k, v in add_headers.items():
                     cmd.extend(["--add-header", f"{k}: {v}"])
             cmd.extend(_cookie_args)
-            cmd.append(video_url)
+            # [FIX-v15] original_url bevorzugen (Twitch-HLS-URLs
+            #   sind signiert und laufen nach ~12s ab. yt-dlp braucht
+            #   die Seiten-URL, um HLS-Refresh zu machen.)
+            _ytdlp_url = video_url
+            try:
+                _orig = kwargs.get("original_url")
+                if _orig and isinstance(_orig, str):
+                    _ytdlp_url = _orig
+                    if debug_level >= 3:
+                        logger.debug(
+                            "[PIPE][%s] 🔗 yt-dlp bekommt original_url: %s",
+                            call_id,
+                            _orig[:80],
+                        )
+            except Exception:
+                pass
+            # [FIX-v26] Plattform-Diagnose (ERROR-Level)
+            try:
+                _vl_diag = _ytdlp_url.lower()
+                _diag_plat = "unknown"
+                _plat_map = (
+                    ("youtube", ("youtube.com", "youtu.be", "googlevideo.com")),
+                    ("twitch", ("twitch.tv", "ttvnw.net")),
+                    ("tiktok", ("tiktok.com", "tiktokcdn", "tiktokv.com")),
+                    ("kick", ("kick.com", "kick.tv")),
+                    ("rumble", ("rumble.com",)),
+                    ("facebook", ("facebook.com", "fb.watch")),
+                    ("twitter", ("twitter.com", "x.com", "video.twimg.com")),
+                    ("instagram", ("instagram.com", "cdninstagram.com")),
+                    ("vimeo", ("vimeo.com", "vimeocdn.com")),
+                    ("dailymotion", ("dailymotion.com", "dmcdn.net")),
+                    ("trovo", ("trovo.live",)),
+                    ("dlive", ("dlive.tv",)),
+                    ("odysee", ("odysee.com",)),
+                )
+                for _plat_name, _plat_patterns in _plat_map:
+                    if any(_pat in _vl_diag for _pat in _plat_patterns):
+                        _diag_plat = _plat_name
+                        break
+                # [FIX-v34] FIX-v26-Plattform-Log: ERROR → DEBUG
+                logger.debug(
+                    "[PIPE][FIX-v26] yt-dlp Plattform=%s | url=%s",
+                    _diag_plat, _ytdlp_url[:120],
+                )
+            except Exception:
+                pass
+            cmd.append(_ytdlp_url)
             return cmd
 
         if video_url and video_url.startswith("file://"):
@@ -47389,7 +47532,9 @@ class FFmpegManager:
                     start_new_session=True,
                 )
                 _mark_phase(f"t_yt_spawn_attempt_{_attempt_idx}")
-                logger.info(
+                # [FIX-v29] INFO→WARNING bei debug_level<3
+                _log_fn = logger.warning if debug_level < 3 else logger.info
+                _log_fn(
                     "[PIPE][%s] ✅ yt-dlp gestartet (Versuch %d/%d, "
                     "Format=%r, PID=%d, nach %.0fms)",
                     call_id,
@@ -47695,7 +47840,9 @@ class FFmpegManager:
                 start_new_session=True,
             )
             _mark_phase("t_ff_spawn")
-            logger.info(
+            # [FIX-v29] INFO→WARNING bei debug_level<3
+            _log_fn_ff = logger.warning if debug_level < 3 else logger.info
+            _log_fn_ff(
                 "[PIPE][%s] ✅ ffmpeg gestartet (PID: %d, nach %.0fms)",
                 call_id,
                 ff_proc.pid,
@@ -47746,6 +47893,32 @@ class FFmpegManager:
 
             reader_stats["start_time"] = time.monotonic()
             _mark_phase("t_reader_start")
+
+            # [FIX-v27] ff_proc exit-code-Diagnose (nach Reader-Ende)
+            def _log_ffmpeg_exit(_ff_proc=ff_proc, _cid=call_id):
+                try:
+                    if _ff_proc.poll() is not None:
+                        logger.error(
+                            "[PIPE][%s][FIX-v27] ff_proc exit=%s "
+                            "(war nicht 0 → siehe stderr-Ausgaben oben)",
+                            _cid, _ff_proc.poll(),
+                        )
+                except Exception:
+                    pass
+            # Aufräum-Thread: loggt exit-code nach 2s
+            try:
+                import threading as _thr27
+                _thr27.Timer(2.0, _log_ffmpeg_exit).start()
+            except Exception:
+                pass
+
+            # [FIX-v30b] Diagnose-Zähler initialisieren (fehlte in v30)
+            _v30_read_calls = 0
+            self._v33_fallback_logged = False  # [FIX-v33] Reset pro Stream
+            _v30_bytes_total = 0
+            _v30_last_log = time.monotonic()
+            _v30_consecutive_zero = 0
+            _v30_read_errors = 0
 
             target_chunk_size = _DEFAULT_CHUNK_BYTES
             overlap_bytes = 0
@@ -47841,6 +48014,38 @@ class FFmpegManager:
                         break
 
                     read_iterations += 1
+                    # [FIX-v30] select() mit Timeout vor read() – erkennt
+                    #   Blockade und loggt Diagnose (statt stumm zu warten)
+                    try:
+                        import select as _sel_v30
+                        _ready_v30, _, _ = _sel_v30.select(
+                            [ff_proc.stdout], [], [], 2.0
+                        )
+                        if not _ready_v30:
+                            _v30_consecutive_zero += 1
+                            if _v30_consecutive_zero == 5:
+                                # Nach 10 Sekunden ohne Daten
+                                logger.error(
+                                    "[PIPE][%s][FIX-v30] ⚠️ 5× select-Timeout "
+                                    "(10s ohne Daten von ff_proc.stdout) | "
+                                    "read_calls=%d, bytes=%d, "
+                                    "ff_proc.poll=%s, yt_proc.poll=%s",
+                                    call_id, _v30_read_calls, _v30_bytes_total,
+                                    ff_proc.poll() if ff_proc else "?",
+                                    yt_proc.poll() if yt_proc else "?",
+                                )
+                            if ff_proc.poll() is not None:
+                                logger.error(
+                                    "[PIPE][%s][FIX-v30] ❌ ff_proc ist "
+                                    "gestorben (exit=%s) – Reader bricht ab",
+                                    call_id, ff_proc.poll(),
+                                )
+                                break
+                            continue
+                        _v30_consecutive_zero = 0
+                    except Exception as _sel_e:
+                        # select nicht verfügbar – weiter mit read() direkt
+                        pass
                     try:
                         data = ff_proc.stdout.read(_READ_BLOCK_SIZE)
                     except InterruptedError:
@@ -47866,8 +48071,82 @@ class FFmpegManager:
                         break
 
                     if not data:
+                        logger.error(
+                            "[PIPE][%s][FIX-v30] ⚠️ read() lieferte EOF "
+                            "(0 Bytes) | read_calls=%d, bytes_total=%d | "
+                            "ff_proc.poll=%s, yt_proc.poll=%s",
+                            call_id, _v30_read_calls, _v30_bytes_total,
+                            ff_proc.poll() if ff_proc else "?",
+                            yt_proc.poll() if yt_proc else "?",
+                        )
                         _flush_remaining_buffer()
                         break
+
+                    # [FIX-v30] Diagnose-Zähler erhöhen
+                    _v30_read_calls += 1
+                    _v30_bytes_total += len(data)
+
+                    # [FIX-v32] Aktivitäts-Zeitstempel auf FFmpegManager
+                    #   Der Health-Check (AudioProcessor) und der
+                    #   Inline-Reader (FFmpegManager) sind in verschie-
+                    #   denen Klassen. Aber beide haben Zugriff auf
+                    #   denselben FFmpegManager (state.ffmpeg).
+                    #   Wir setzen hier einen Zeitstempel, den der
+                    #   Health-Check auslesen kann.
+                    try:
+                        self._inline_reader_last_data = time.time()
+                        self._inline_reader_chunks = _v30_read_calls
+                        self._inline_reader_bytes = _v30_bytes_total
+                    except Exception:
+                        pass
+
+                    # [FIX-v31] pinfo.last_activity aktualisieren
+                    try:
+                        _v31_pid = ff_proc.pid if ff_proc is not None else None
+                        _v31_pinfo = (
+                            getattr(self, "_processes", {}).get(_v31_pid)
+                            if _v31_pid is not None
+                            else None
+                        )
+                        # [FIX-v33] Fallback-Lookup (Key-Mismatch: _processes
+                        #   ist unter 'stream_...' gespeichert, nicht unter PID)
+                        if _v31_pinfo is None:
+                            _v33_procs = getattr(self, "_processes", {})
+                            if _v33_procs:
+                                _v31_pinfo = next(iter(_v33_procs.values()))
+                                if not getattr(self, "_v33_fallback_logged", False):
+                                    self._v33_fallback_logged = True
+                                    # [FIX-v34] FIX-v33-Log: ERROR → INFO
+                                    logger.info(
+                                        "[PIPE][%s][FIX-v33] pinfo über Fallback-Key "
+                                        "gefunden (PID=%s nicht gefunden, Keys=%s)",
+                                        call_id, _v31_pid,
+                                        list(_v33_procs.keys())[:3],
+                                    )
+                        if _v31_pinfo is not None:
+                            _v31_pinfo.last_activity = time.time()
+                            _v31_chunks = getattr(_v31_pinfo, "chunks_processed", 0)
+                            _v31_bytes = getattr(_v31_pinfo, "bytes_read", 0)
+                            _v31_pinfo.chunks_processed = _v31_chunks + 1
+                            _v31_pinfo.bytes_read = _v31_bytes + len(data)
+                    except Exception:
+                        pass
+
+                    # Alle 5 Sekunden Diagnose loggen (auch ohne Chunk-Flush)
+                    _now_v30 = time.monotonic()
+                    if _now_v30 - _v30_last_log >= 5.0:
+                        # [FIX-v34] Reader-Diagnose: ERROR → DEBUG
+                        logger.debug(
+                            "[PIPE][%s][FIX-v30] 📊 Reader-Diagnose: "
+                            "read_calls=%d, bytes_total=%d (%.1f KB/s), "
+                            "buffer=%d, queue=%d, chunks=%d",
+                            call_id, _v30_read_calls, _v30_bytes_total,
+                            _v30_bytes_total / max(1.0, _now_v30 - reader_stats["start_time"]) / 1024.0,
+                            len(buffer),
+                            output_queue.qsize() if hasattr(output_queue, "qsize") else "?",
+                            reader_stats["flushed_chunks"],
+                        )
+                        _v30_last_log = _now_v30
 
                     if len(buffer) + len(data) > max_buffer_bytes:
                         logger.warning(
@@ -50393,7 +50672,7 @@ class FFmpegManager:
             url = getattr(pinfo, "url", "") or ""
             is_live = bool(getattr(pinfo, "is_live", False))
             buffer = getattr(pinfo, "read_buffer", b"") or b""
-            pinfo.read_buffer = b""
+            pinfo.read_buffer = bytearray()  # [FIX-v14] war b""
 
         _timeout_source: str
         if timeout_override is not None:
@@ -50619,13 +50898,35 @@ class FFmpegManager:
                 )
                 break
 
+            # [FIX-v34] object()-Payloads = Sentinel / Processing-Token
+            if type(data) is object:
+                _v34_sentinel = getattr(self, "_DISPATCHER_STOP_SENTINEL", None)
+                _v34_token = getattr(self, "_processing_token", None)
+                if _v34_sentinel is not None and data is _v34_sentinel:
+                    logger.debug(
+                        "[READ_DATA] Stop-Sentinel erkannt für %s – Loop-Ende",
+                        process_id,
+                    )
+                    break
+                if _v34_token is not None and data is _v34_token:
+                    logger.debug(
+                        "[READ_DATA] Processing-Token erkannt für %s – Loop-Ende",
+                        process_id,
+                    )
+                    break
+                # Unbekanntes object() – DEBUG statt WARNING
+                logger.debug(
+                    "[READ_DATA] object()-Payload unbekannt für %s – überspringe",
+                    process_id,
+                )
+                continue
+
             if not isinstance(data, (bytes, bytearray)):
-                logger.warning(
-                    "[READ_DATA] ⚠️ Unerwarteter Payload-Typ %s für %s – "
-                    "überspringe (repr=%r)",
+                logger.debug(
+                    "[READ_DATA] Unerwarteter Payload-Typ %s für %s – "
+                    "überspringe",
                     type(data).__name__,
                     process_id,
-                    data if not hasattr(data, "__len__") else "…",
                 )
                 continue
 
@@ -52930,6 +53231,11 @@ class FFmpegManager:
         import queue as queue_module
 
         logger = logging.getLogger("dragon")
+        # [FIX-v33] DIAG-3c: ERROR → DEBUG
+        logger.debug(
+            f"[DIAG-3c] _start_pipe_mode (Klasse A) AUFGERUFEN: "
+            f"url={url[:80]!r}, is_live={is_live}"
+        )
         debug_level = getattr(self, "debug_level", 0)
 
         logger.debug(
@@ -53097,6 +53403,24 @@ class FFmpegManager:
                     "COOKIES",
                     f"🍪 cookies_browser für Versuch: {cookies_browser}",
                 )
+
+            # [FIX-v18] original_url aus AudioProcessor holen
+            #   kwargs enthält original_url nicht, wenn der
+            #   Aufruf-Stack es nicht durchreicht. Der AP hat es
+            #   in self._original_url (gesetzt in start_processing).
+            try:
+                _ap_v18 = audio_processor or getattr(self, "audio_processor", None)
+                if _ap_v18 is not None and "original_url" not in kwargs:
+                    _orig_v18 = getattr(_ap_v18, "_original_url", None)
+                    if _orig_v18 and isinstance(_orig_v18, str):
+                        kwargs["original_url"] = _orig_v18
+                        # [FIX-v34] FIX-v18-Log: ERROR → DEBUG
+                        logger.debug(
+                            "[PIPE][FIX-v18] original_url aus AP: %s",
+                            _orig_v18[:80],
+                        )
+            except Exception as _e18:
+                logger.error("[PIPE][FIX-v18] Fehler: %s", _e18)
 
             result = self._start_stream_pipe_mode(
                 video_url=url,
@@ -56645,11 +56969,43 @@ class FFmpegManager:
         max_retries: int = 2,
         retry_delay: float = 1.0,
     ) -> str | None:
-        """Erstellt eine temporäre Cookie-Datei im Netscape-Format für FFmpeg."""
+        """Erstellt eine temporäre Cookie-Datei im Netscape-Format für FFmpeg.
+
+        Extrahiert YouTube-Cookies aus dem Browser (bevorzugt Firefox) über
+        vier Fallback-Methoden und schreibt sie in eine Netscape-konforme
+        Datei, die FFmpeg/yt-dlp lesen können.
+
+        Extraktionsreihenfolge:
+            1. yt-dlp Python-API (cookiejar.save) – zuverlässigste Methode
+            2. browser_cookie3 (Firefox, Chromium, Chrome, Brave, Edge)
+            3. YtDlpHelper (projektintern)
+            4. Konfigurierte Cookie-Datei (settings.cookie_file)
+
+        Die Datei wird atomar geschrieben (temp → rename) und mit chmod
+        0600 geschützt. Erfolgreiche Extraktionen werden für 5 Minuten
+        gecacht (_cookie_file_cache_ttl). Fehler werden für 60 Sekunden
+        negativ gecacht (_cookie_fail_cache_ttl), um wiederholte
+        fehlschlagende Extraktionen zu vermeiden.
+
+        Netscape-Flags werden korrekt gesetzt:
+            - __Secure-* → secure=TRUE, domain=.youtube.com
+            - __Host-*   → secure=TRUE, include_sub=FALSE, domain=youtube.com
+            - sonstige   → secure=FALSE, domain=.youtube.com
+
+        Args:
+            force_refresh: Cache umgehen und neu extrahieren.
+            max_retries: Maximale Anzahl Wiederholungen bei Extraktionsfehlern.
+            retry_delay: Basis-Wartezeit zwischen Retries in Sekunden
+                (exponentielles Backoff: 1×, 2×, 4× …).
+
+        Returns:
+            Pfad zur temporären Cookie-Datei oder None bei Fehlern.
+        """
+        from typing import Any
+
         import logging
         import os
         import shutil
-        import subprocess
         import tempfile
         import threading
         import time
@@ -56658,6 +57014,7 @@ class FFmpegManager:
         logger = logging.getLogger("dragon")
         debug_level = getattr(self, "debug_level", 0)
 
+        # ── Lazy-Init der Cache-Attribute ──────────────────────────────────
         if not hasattr(self, "_cookie_file_cache"):
             self._cookie_file_cache = None
             self._cookie_file_cache_time = 0.0
@@ -56670,6 +57027,7 @@ class FFmpegManager:
             self._cookie_last_error = None
             self._cookie_error_count = 0
 
+        # ── Logging-Helper ─────────────────────────────────────────────────
         def _log(msg: str, level: int = 3) -> None:
             if level <= debug_level:
                 logger.debug(f"[COOKIE] {msg}")
@@ -56683,37 +57041,48 @@ class FFmpegManager:
         def _err(msg: str) -> None:
             logger.error(f"[COOKIE] ❌ {msg}")
 
+        # ── Validierung des Cookie-Strings ─────────────────────────────────
         def _validate_cookie_string(cookie_str: str) -> bool:
-            """Prüft, ob der Cookie-String mindestens ein YouTube-relevantes Cookie enthält."""
+            """Prüft, ob der Cookie-String mindestens ein YouTube-relevantes
+            Cookie enthält."""
             if not cookie_str or len(cookie_str) < 20:
                 return False
-            required_patterns = [
+            required_patterns = (
                 "__Secure-",
                 "LOGIN_INFO",
                 "SAPISID",
                 "APISID",
                 "HSID",
-            ]
+            )
             return any(pattern in cookie_str for pattern in required_patterns)
 
+        # ── Sanitize einzelner Cookie-Felder ───────────────────────────────
+        def _sanitize_cookie_value(value: str) -> str:
+            """Entfernt Zeichen, die das Netscape-Format brechen würden."""
+            return (
+                value.replace("\t", " ")
+                .replace("\n", "")
+                .replace("\r", "")
+                .strip()
+            )
+
+        # ── Filterung auf YouTube-relevante Cookies ────────────────────────
         def _filter_youtube_cookies(
             cookie_str: str,
             max_cookies: int = 25,
         ) -> str:
             """Filtert den Cookie-String auf relevante YouTube-Cookies.
 
-            P11-5: Priorisierter Filter. SABR-relevante Cookies (__Secure-*PSID*)
-            werden ZUERST genommen; erst danach werden Restslots mit
-            sekundären Cookies aufgefüllt. Vorher: reines Prefix-Matching mit
-            max=15 → nutzlose __Secure-BUCKET/ROLLOUT/YENID verdrängten die
-            wichtigen __Secure-3PSIDTS/1PSIDTS → SABR-UNPLAYABLE.
+            Priorisierter Filter: SABR-/Auth-kritische Cookies
+            (__Secure-*PSID*) werden zuerst genommen; erst danach werden
+            Restslots mit sekundären Cookies aufgefüllt. Reines
+            Prefix-Matching mit max=15 würde sonst nützlose
+            __Secure-BUCKET/ROLLOUT/YENID die wichtigen
+            __Secure-3PSIDTS/1PSIDTS verdrängen → SABR-UNPLAYABLE.
             """
             if not cookie_str:
                 return ""
 
-            # Priorität: SABR-/Auth-kritische Cookies in exakter Reihenfolge.
-            # Reihenfolge zählt: wichtigste zuerst, damit sie nicht durch
-            # das max_cookies-Limit abgeschnitten werden.
             priority_names = (
                 "__Secure-3PSIDTS",
                 "__Secure-3PSID",
@@ -56733,7 +57102,6 @@ class FFmpegManager:
                 "LSID",
                 "SID",
             )
-            # Sekundär: nützlich, aber nicht kritisch — nur wenn Slots frei.
             secondary_prefixes = (
                 "PREF",
                 "VISITOR_INFO1_LIVE",
@@ -56761,14 +57129,15 @@ class FFmpegManager:
                     by_name[name] = pair
 
             filtered: list[str] = []
-            # Pass 1 — Priorität exakte Namen
+
+            # Pass 1: Priorität exakte Namen
             for name in priority_names:
                 if name in by_name:
                     filtered.append(by_name[name])
                     if len(filtered) >= max_cookies:
                         break
 
-            # Pass 2 — Sekundär mit Prefix-Match, Rest-Slots füllen
+            # Pass 2: Sekundär mit Prefix-Match, Rest-Slots füllen
             if len(filtered) < max_cookies:
                 for pair in pairs:
                     if "=" not in pair:
@@ -56787,7 +57156,6 @@ class FFmpegManager:
 
             result = "; ".join(filtered)
             if filtered:
-                # Diagnose: sind die wichtigsten SABR-Cookies drin?
                 has_3psidts = "__Secure-3PSIDTS" in by_name
                 has_1psidts = "__Secure-1PSIDTS" in by_name
                 _log(
@@ -56800,6 +57168,7 @@ class FFmpegManager:
                 )
             return result
 
+        # ── Validierung der Cookie-Datei ───────────────────────────────────
         def _validate_cookie_file(path: str) -> bool:
             """Prüft, ob die Datei ein gültiges Netscape-Cookie-Format hat."""
             if not path or not os.path.exists(path):
@@ -56807,9 +57176,7 @@ class FFmpegManager:
             try:
                 with open(path, encoding="utf-8") as f:
                     first_line = f.readline().strip()
-                    if not first_line.startswith(
-                        "# Netscape HTTP Cookie File",
-                    ):
+                    if not first_line.startswith("# Netscape HTTP Cookie File"):
                         return False
                     for line in f:
                         if line.strip() and not line.startswith("#"):
@@ -56820,11 +57187,22 @@ class FFmpegManager:
             except Exception:
                 return False
 
+        # ── Atomares Schreiben der Cookie-Datei ────────────────────────────
         def _write_cookie_file_atomic(
             cookie_str: str,
             method: str,
         ) -> str | None:
-            """Schreibt die Cookie-Datei atomar (temp-Datei → rename)."""
+            """Schreibt die Cookie-Datei atomar (temp-Datei → rename).
+
+            Berücksichtigt Netscape-Flags korrekt:
+                - __Secure-* → secure=TRUE, domain=.youtube.com
+                - __Host-*   → secure=TRUE, include_sub=FALSE, domain=youtube.com
+                - sonstige   → secure=FALSE, domain=.youtube.com
+
+            Ohne diese Flags lehnt FFmpeg die __Secure-Cookies ab – genau
+            die Cookies, die SABR-Streams brauchen. Die vorherige Version
+            schrieb pauschal secure=FALSE für alle Cookies.
+            """
             if not cookie_str:
                 return None
 
@@ -56837,11 +57215,15 @@ class FFmpegManager:
                 )
                 os.close(fd)
 
-                with open(temp_path, "w", encoding="utf-8") as f:
+                # newline="\n" erzwingt LF – Netscape-Format erwartet das.
+                with open(
+                    temp_path,
+                    "w",
+                    encoding="utf-8",
+                    newline="\n",
+                ) as f:
                     f.write("# Netscape HTTP Cookie File\n")
-                    f.write(
-                        "# This file was generated by Dragon Whisperer\n",
-                    )
+                    f.write("# This file was generated by Dragon Whisperer\n")
                     f.write(f"# Source: {method}\n")
                     f.write(
                         f"# Created: {time.strftime('%Y-%m-%d %H:%M:%S')}\n\n",
@@ -56853,25 +57235,51 @@ class FFmpegManager:
                         if "=" not in pair:
                             continue
                         name, value = pair.split("=", 1)
-                        if name and value:
-                            f.write(
-                                f".youtube.com\tTRUE\t/\tFALSE\t0\t{name}\t{value}\n",
-                            )
-                            written += 1
+                        name = name.strip()
+                        value = value.strip()
+                        if not name or not value:
+                            continue
+
+                        # __Secure- und __Host- Cookies MÜSSEN secure=TRUE haben.
+                        is_secure = name.startswith(
+                            "__Secure-",
+                        ) or name.startswith("__Host-")
+                        secure_field = "TRUE" if is_secure else "FALSE"
+
+                        # __Host- Cookies dürfen nur für exakte Domain gelten
+                        # (keine Subdomains) → include_sub=FALSE und domain
+                        # ohne führenden Punkt.
+                        if name.startswith("__Host-"):
+                            domain_field = "youtube.com"
+                            include_sub = "FALSE"
+                        else:
+                            domain_field = ".youtube.com"
+                            include_sub = "TRUE"
+
+                        safe_value = _sanitize_cookie_value(value)
+                        f.write(
+                            f"{domain_field}\t{include_sub}\t/\t"
+                            f"{secure_field}\t0\t{name}\t{safe_value}\n",
+                        )
+                        written += 1
 
                     if written == 0:
                         _warn("Keine verwertbaren Cookie-Paare gefunden")
                         os.unlink(temp_path)
                         return None
 
-                os.chmod(temp_path, 0o600)
+                # 0600 – nur der aktuelle User darf die Datei lesen.
+                try:
+                    os.chmod(temp_path, 0o600)
+                except OSError:
+                    # Windows kennt chmod nicht wirklich – ignorieren.
+                    pass
 
                 cache_dir = tempfile.gettempdir()
                 final_path = os.path.join(
                     cache_dir,
                     f"ffmpeg_cookies_{uuid.uuid4().hex[:8]}.txt",
                 )
-
                 os.replace(temp_path, final_path)
 
                 _log(
@@ -56887,11 +57295,262 @@ class FFmpegManager:
                         os.unlink(temp_path)
                 return None
 
+        # ── Aufräumen alter Temp-Dateien ───────────────────────────────────
+        def _cleanup_stale_cookie_files() -> None:
+            """Löscht ffmpeg_cookies_*-Dateien, die älter als 24h sind.
+
+            Verhindert, dass sich bei häufigen Läufen Temp-Dateien im
+            System-Temp-Verzeichnis ansammeln. Fehler werden still
+            geschluckt – Cleanup darf nie den eigentlichen Flow stören.
+            """
+            try:
+                cache_dir = tempfile.gettempdir()
+                now_ts = time.time()
+                max_age = 86400  # 24h
+                for fname in os.listdir(cache_dir):
+                    if not fname.startswith("ffmpeg_cookies_"):
+                        continue
+                    if not fname.endswith(".txt"):
+                        continue
+                    fpath = os.path.join(cache_dir, fname)
+                    try:
+                        if now_ts - os.path.getmtime(fpath) > max_age:
+                            os.unlink(fpath)
+                            _log(f"🧹 Alte Cookie-Datei gelöscht: {fpath}", 4)
+                    except OSError:
+                        pass
+            except Exception:
+                pass
+
+        # ── Extraktion via yt-dlp Python-API ───────────────────────────────
+        def _extract_via_ytdlp_api(browser: str) -> str | None:
+            """Extrahiert Cookies über die yt-dlp Python-API.
+
+            Wichtig: Der CLI-Flag --cookies ist read-only in yt-dlp. Nur
+            über die Python-API (YoutubeDL.cookiejar.save) lassen sich
+            Cookies exportieren. Die vorherige Version nutzte --cookies
+            zum Schreiben – das konnte nie funktionieren.
+
+            Timeout: 30s (die CLI-Version mit timeout=2 lief immer in
+            TimeoutExpired, weil Browser-Cookie-Extraktion 3–15s dauert).
+            """
+            temp_cookie_file = None
+            try:
+                from yt_dlp import YoutubeDL
+
+                fd, temp_cookie_file = tempfile.mkstemp(
+                    suffix=".txt",
+                    prefix="yt_cookies_",
+                    text=True,
+                )
+                os.close(fd)
+
+                ydl_opts: dict[str, Any] = {
+                    "cookiesfrombrowser": (browser,),
+                    "quiet": True,
+                    "no_warnings": True,
+                    "skip_download": True,
+                }
+                if getattr(self, "_proxy_enabled", False) and getattr(
+                    self,
+                    "_proxy_url",
+                    "",
+                ):
+                    ydl_opts["proxy"] = self._proxy_url
+
+                with YoutubeDL(ydl_opts) as ydl:
+                    ydl.cookiejar.save(
+                        temp_cookie_file,
+                        ignore_discard=True,
+                        ignore_expires=True,
+                    )
+
+                if (
+                    not os.path.exists(temp_cookie_file)
+                    or os.path.getsize(temp_cookie_file) == 0
+                ):
+                    _warn("yt-dlp API lieferte leere Cookie-Datei")
+                    return None
+
+                with open(temp_cookie_file, encoding="utf-8") as f:
+                    lines = f.readlines()
+
+                cookies = []
+                for line in lines:
+                    if line.startswith("#") or not line.strip():
+                        continue
+                    parts = line.strip().split("\t")
+                    if len(parts) >= 7:
+                        cookies.append(f"{parts[5]}={parts[6]}")
+
+                if cookies:
+                    _log(
+                        f"✅ yt-dlp API ({browser}) lieferte "
+                        f"{len(cookies)} Cookies",
+                    )
+                    return "; ".join(cookies)
+
+                _warn("yt-dlp API: keine verwertbaren Cookies in Datei")
+                return None
+
+            except ImportError:
+                _log("⚠️ yt-dlp nicht importierbar")
+                return None
+            except Exception as e:
+                _log(f"⚠️ yt-dlp API Extraktion fehlgeschlagen: {e}")
+                return None
+            finally:
+                if temp_cookie_file and os.path.exists(temp_cookie_file):
+                    with contextlib.suppress(Exception):
+                        os.unlink(temp_cookie_file)
+
+        # ── Extraktion via browser_cookie3 ─────────────────────────────────
+        def _extract_via_browser_cookie3() -> tuple[str | None, str | None]:
+            """Extrahiert Cookies via browser_cookie3 aus allen Browsern.
+
+            Returns:
+                (cookie_str, method) – cookie_str ist None bei Fehler,
+                method ist z.B. "browser-cookie3 (firefox)".
+            """
+            try:
+                import browser_cookie3
+            except ImportError:
+                _log("⚠️ browser_cookie3 nicht installiert")
+                return None, None
+            except Exception as e:
+                _log(f"⚠️ browser_cookie3 Import-Fehler: {e}")
+                return None, None
+
+            browsers = ("firefox", "chromium", "chrome", "brave", "edge")
+            for b in browsers:
+                try:
+                    func = getattr(browser_cookie3, b, None)
+                    if func is None:
+                        continue
+                    cj = func(domain_name=".youtube.com")
+                    cookies = []
+                    for c in cj:
+                        domain_ok = (
+                            c.domain.endswith(".youtube.com")
+                            or c.domain == "youtube.com"
+                        )
+                        if not domain_ok:
+                            continue
+                        # Abgelaufene Cookies überspringen
+                        if (
+                            c.expires is not None
+                            and c.expires != 0
+                            and c.expires <= time.time()
+                        ):
+                            continue
+                        if c.name and c.value:
+                            cookies.append(f"{c.name}={c.value}")
+                    if cookies:
+                        _log(
+                            f"✅ browser-cookie3 ({b}) lieferte "
+                            f"{len(cookies)} Cookies",
+                        )
+                        return "; ".join(cookies), f"browser-cookie3 ({b})"
+                except Exception as e:
+                    _log(f"⚠️ browser-cookie3 ({b}) fehlgeschlagen: {e}")
+                    continue
+            return None, None
+
+        # ── Extraktion via YtDlpHelper ─────────────────────────────────────
+        def _extract_via_ytdlp_helper(
+            force_refresh_inner: bool,
+        ) -> str | None:
+            """Extrahiert Cookies via projektinternen YtDlpHelper."""
+            try:
+                from YtDlpHelper import YtDlpHelper
+
+                cookie_str = YtDlpHelper.get_cookies_string(
+                    browser=getattr(self, "_cookies_browser", "firefox"),
+                    use_cache=True,
+                    force_refresh=force_refresh_inner,
+                )
+                if cookie_str:
+                    _log(
+                        f"✅ YtDlpHelper lieferte Cookies "
+                        f"(Länge: {len(cookie_str)})",
+                    )
+                    return cookie_str
+                return None
+            except ImportError:
+                _log("⚠️ YtDlpHelper nicht importierbar")
+                return None
+            except Exception as e:
+                _log(f"⚠️ YtDlpHelper fehlgeschlagen: {e}")
+                return None
+
+        # ── Extraktion aus konfigurierter Datei ────────────────────────────
+        def _extract_via_config_file() -> str | None:
+            """Extrahiert Cookies aus der in settings.cookie_file
+            konfigurierten Datei (Netscape-Format)."""
+            try:
+                config_file = (
+                    getattr(self.settings, "cookie_file", "")
+                    if hasattr(self, "settings")
+                    else ""
+                )
+                if (
+                    not config_file
+                    or not os.path.exists(config_file)
+                    or os.path.getsize(config_file) == 0
+                ):
+                    return None
+
+                with open(config_file, encoding="utf-8") as f:
+                    lines = f.readlines()
+
+                cookies = []
+                for line in lines:
+                    if line.startswith("#") or not line.strip():
+                        continue
+                    parts = line.strip().split("\t")
+                    if len(parts) >= 7:
+                        cookies.append(f"{parts[5]}={parts[6]}")
+
+                if cookies:
+                    _log(
+                        f"✅ Konfigurierte Cookie-Datei lieferte "
+                        f"{len(cookies)} Cookies",
+                    )
+                    return "; ".join(cookies)
+                return None
+            except Exception as e:
+                _log(f"⚠️ Konfigurierte Cookie-Datei fehlgeschlagen: {e}")
+                return None
+
+        # ── Hauptlogik ─────────────────────────────────────────────────────
         now = time.monotonic()
 
-        # Session 8 - Cookie-Refresh: File-mtime-TTL gegen rotierte Cookies.
+        # Einmaliges Aufräumen alter Temp-Dateien
+        _cleanup_stale_cookie_files()
+
+        # Negativ-Cache prüfen (und ggf. zurücksetzen)
+        with self._cookie_file_cache_lock:
+            if (
+                self._cookie_fail_cache
+                and (now - self._cookie_fail_cache_time)
+                < self._cookie_fail_cache_ttl
+            ):
+                _log("⛔ Negativ-Cache aktiv – überspringe Extraktion")
+                return None
+            # Abgelaufenen Negativ-Cache zurücksetzen – vorher nie passiert,
+            # was zu einem dauerhaft gesetzten Flag führen konnte, wenn die
+            # TTL knapp abgelaufen war.
+            if (
+                self._cookie_fail_cache
+                and (now - self._cookie_fail_cache_time)
+                >= self._cookie_fail_cache_ttl
+            ):
+                self._cookie_fail_cache = False
+
+        # Session 8 – Cookie-Refresh: File-mtime-TTL gegen rotierte Cookies.
         _cookie_max_age = self._get_cookie_file_max_age()
 
+        # Positiv-Cache prüfen (mit mtime-Alterung)
         if not force_refresh:
             with self._cookie_file_cache_lock:
                 if self._cookie_file_cache is not None:
@@ -56921,6 +57580,7 @@ class FFmpegManager:
                             3,
                         )
                         self._cookie_file_cache = None
+
                 if (
                     self._cookie_file_cache is not None
                     and (now - self._cookie_file_cache_time)
@@ -56937,215 +57597,55 @@ class FFmpegManager:
                     )
                     self._cookie_file_cache = None
 
-                if (
-                    self._cookie_fail_cache
-                    and (now - self._cookie_fail_cache_time)
-                    < self._cookie_fail_cache_ttl
-                ):
-                    _log("⛔ Negativ-Cache aktiv – überspringe Extraktion")
-                    return None
-
-        cookie_str = None
-        extraction_method = None
-        last_error = None
+        # ── Extraktionsversuche ────────────────────────────────────────────
+        cookie_str: str | None = None
+        extraction_method: str | None = None
+        last_error: Exception | None = None
 
         for attempt in range(max_retries + 1):
-            if attempt > 0 and attempt > 1:
+            # Exponentielles Backoff vor jedem Retry (auch vor dem ersten).
+            # Vorherige Version hatte `attempt > 0 and attempt > 1` – dadurch
+            # lief der erste Retry ohne Pause, obwohl genau eine Pause bei
+            # transienten Fehlern (Firefox-DB gelockt) nötig wäre.
+            if attempt > 0:
                 delay = retry_delay * (2 ** (attempt - 1))
-                _log(
-                    f"⏳ Warte {delay:.1f}s vor Retry {attempt}/{max_retries}",
-                )
+                _log(f"⏳ Warte {delay:.1f}s vor Retry {attempt}/{max_retries}")
                 time.sleep(delay)
 
             _log(f"🔍 Extraktionsversuch {attempt + 1}/{max_retries + 1}")
 
-            if cookie_str is None and shutil.which("yt-dlp"):
-                try:
-                    browser = getattr(
-                        self,
-                        "_cookies_browser",
-                        "firefox",
-                    )
-                    if (
-                        hasattr(self, "settings")
-                        and self.settings is not None
-                        and hasattr(self.settings, "cookies_browser")
-                    ):
-                        browser = self.settings.cookies_browser
-
-                    fd, temp_cookie_file = tempfile.mkstemp(
-                        suffix=".txt",
-                        prefix="yt_cookies_",
-                        text=True,
-                    )
-                    os.close(fd)
-
-                    cmd = [
-                        "yt-dlp",
-                        "--cookies-from-browser",
-                        browser,
-                        "--cookies",
-                        temp_cookie_file,
-                        "--no-warnings",
-                        "--quiet",
-                        "https://www.youtube.com",
-                    ]
-
-                    if getattr(self, "_proxy_enabled", False) and getattr(
-                        self,
-                        "_proxy_url",
-                        "",
-                    ):
-                        cmd.extend(["--proxy", self._proxy_url])
-
-                    result = subprocess.run(
-                        cmd,
-                        capture_output=True,
-                        timeout=2,
-                        check=False,
-                    )
-
-                    if (
-                        result.returncode == 0
-                        and os.path.exists(temp_cookie_file)
-                        and os.path.getsize(temp_cookie_file) > 0
-                    ):
-                        with open(
-                            temp_cookie_file,
-                            encoding="utf-8",
-                        ) as f:
-                            lines = f.readlines()
-                        cookies = []
-                        for line in lines:
-                            if line.startswith("#") or not line.strip():
-                                continue
-                            parts = line.strip().split("\t")
-                            if len(parts) >= 7:
-                                cookies.append(f"{parts[5]}={parts[6]}")
-                        if cookies:
-                            cookie_str = "; ".join(cookies)
-                            extraction_method = f"yt-dlp ({browser})"
-                            _log(
-                                f"✅ yt-dlp lieferte {len(cookies)} Cookies",
-                            )
-                        else:
-                            _warn("yt-dlp lieferte leere Cookie-Datei")
-
-                    if os.path.exists(temp_cookie_file):
-                        with contextlib.suppress(Exception):
-                            os.unlink(temp_cookie_file)
-
-                except Exception as e:
-                    last_error = e
-                    _log(f"⚠️ yt-dlp Extraktion fehlgeschlagen: {e}")
-
+            # Methode 1: yt-dlp Python-API (zuverlässigste)
             if cookie_str is None:
-                try:
-                    import browser_cookie3
+                browser = getattr(self, "_cookies_browser", "firefox")
+                if (
+                    hasattr(self, "settings")
+                    and self.settings is not None
+                    and hasattr(self.settings, "cookies_browser")
+                ):
+                    browser = self.settings.cookies_browser
+                cookie_str = _extract_via_ytdlp_api(browser)
+                if cookie_str:
+                    extraction_method = f"yt-dlp API ({browser})"
 
-                    browsers = [
-                        "firefox",
-                        "chromium",
-                        "chrome",
-                        "brave",
-                        "edge",
-                    ]
-                    for b in browsers:
-                        try:
-                            func = getattr(browser_cookie3, b, None)
-                            if func is None:
-                                continue
-                            cj = func(domain_name=".youtube.com")
-                            cookies = []
-                            for c in cj:
-                                if (
-                                    c.domain.endswith(".youtube.com")
-                                    or c.domain == "youtube.com"
-                                ):
-                                    if (
-                                        c.expires is None
-                                        or c.expires == 0
-                                        or c.expires > time.time()
-                                    ):
-                                        cookies.append(
-                                            f"{c.name}={c.value}",
-                                        )
-                            if cookies:
-                                cookie_str = "; ".join(cookies)
-                                extraction_method = f"browser-cookie3 ({b})"
-                                _log(
-                                    f"✅ browser-cookie3 ({b}) "
-                                    f"lieferte {len(cookies)} Cookies",
-                                )
-                                break
-                        except Exception as e:
-                            _log(
-                                f"⚠️ browser-cookie3 ({b}) fehlgeschlagen: {e}",
-                            )
-                except ImportError:
-                    _log("⚠️ browser-cookie3 nicht installiert")
-                except Exception as e:
-                    last_error = e
-                    _log(f"⚠️ browser-cookie3 Fehler: {e}")
-
+            # Methode 2: browser_cookie3
             if cookie_str is None:
-                try:
-                    from YtDlpHelper import YtDlpHelper
+                cookie_str, method = _extract_via_browser_cookie3()
+                if cookie_str:
+                    extraction_method = method
 
-                    cookie_str = YtDlpHelper.get_cookies_string(
-                        browser=getattr(
-                            self,
-                            "_cookies_browser",
-                            "firefox",
-                        ),
-                        use_cache=True,
-                        force_refresh=force_refresh or attempt > 0,
-                    )
-                    if cookie_str:
-                        extraction_method = "YtDlpHelper"
-                        _log(
-                            f"✅ YtDlpHelper lieferte Cookies "
-                            f"(Länge: {len(cookie_str)})",
-                        )
-                except ImportError:
-                    _log("⚠️ YtDlpHelper nicht importierbar")
-                except Exception as e:
-                    last_error = e
-                    _log(f"⚠️ YtDlpHelper fehlgeschlagen: {e}")
-
+            # Methode 3: YtDlpHelper (projektintern)
             if cookie_str is None:
-                try:
-                    config_file = (
-                        getattr(self.settings, "cookie_file", "")
-                        if hasattr(self, "settings")
-                        else ""
-                    )
-                    if (
-                        config_file
-                        and os.path.exists(config_file)
-                        and os.path.getsize(config_file) > 0
-                    ):
-                        with open(config_file, encoding="utf-8") as f:
-                            lines = f.readlines()
-                        cookies = []
-                        for line in lines:
-                            if line.startswith("#") or not line.strip():
-                                continue
-                            parts = line.strip().split("\t")
-                            if len(parts) >= 7:
-                                cookies.append(f"{parts[5]}={parts[6]}")
-                        if cookies:
-                            cookie_str = "; ".join(cookies)
-                            extraction_method = f"config_file ({config_file})"
-                            _log(
-                                f"✅ Konfigurierte Cookie-Datei "
-                                f"lieferte {len(cookies)} Cookies",
-                            )
-                except Exception as e:
-                    last_error = e
-                    _log(
-                        f"⚠️ Konfigurierte Cookie-Datei fehlgeschlagen: {e}",
-                    )
+                cookie_str = _extract_via_ytdlp_helper(
+                    force_refresh_inner=force_refresh or attempt > 0,
+                )
+                if cookie_str:
+                    extraction_method = "YtDlpHelper"
+
+            # Methode 4: Config-Datei
+            if cookie_str is None:
+                cookie_str = _extract_via_config_file()
+                if cookie_str:
+                    extraction_method = "config_file"
 
             if cookie_str:
                 break
@@ -57162,6 +57662,7 @@ class FFmpegManager:
             )
             return None
 
+        # ── Filterung und Validierung ──────────────────────────────────────
         filtered_cookie_str = _filter_youtube_cookies(cookie_str)
         if not filtered_cookie_str:
             _warn("Keine YouTube-relevanten Cookies gefunden")
@@ -57171,14 +57672,13 @@ class FFmpegManager:
             return None
 
         if not _validate_cookie_string(filtered_cookie_str):
-            _warn(
-                "Cookie-String enthält keine gültigen YouTube-Cookies",
-            )
+            _warn("Cookie-String enthält keine gültigen YouTube-Cookies")
             with self._cookie_file_cache_lock:
                 self._cookie_fail_cache = True
                 self._cookie_fail_cache_time = time.monotonic()
             return None
 
+        # ── Schreiben ──────────────────────────────────────────────────────
         final_path = _write_cookie_file_atomic(
             filtered_cookie_str,
             extraction_method or "unknown",
@@ -57199,6 +57699,7 @@ class FFmpegManager:
                 self._cookie_fail_cache_time = time.monotonic()
             return None
 
+        # ── Cache aktualisieren ────────────────────────────────────────────
         with self._cookie_file_cache_lock:
             self._cookie_file_cache = final_path
             self._cookie_file_cache_time = time.monotonic()
@@ -57208,7 +57709,8 @@ class FFmpegManager:
         self._register_cookie_cleanup(final_path)
 
         _info(
-            f"✅ Cookie-Datei bereit: {final_path} (Methode: {extraction_method})",
+            f"✅ Cookie-Datei bereit: {final_path} "
+            f"(Methode: {extraction_method})",
         )
         return final_path
 
@@ -58128,6 +58630,25 @@ class FFmpegManager:
         import time
 
         logger = logging.getLogger("dragon")
+        logger.error(
+            f"[DIAG-FM-REGISTER] register_process AUFGERUFEN: "
+            f"self={type(self).__name__}({id(self)}), "
+            f"has_ap={hasattr(self, 'audio_processor')}, "
+            f"has_underscore_ap={hasattr(self, '_audio_processor')}, "
+            f"has_gui={hasattr(self, 'gui')}, "
+            f"has_controller={hasattr(self, 'controller')}"
+        )
+        try:
+            import traceback as _tb
+            _tb_stack = _tb.format_stack()[-12:]
+            logger.error(
+                "[DIAG-FM-REGISTER] Stacktrace (letzte 12 Frames):\n"
+                + "".join(_tb_stack)
+            )
+        except Exception as _tb_e:
+            logger.error(
+                f"[DIAG-FM-REGISTER] Stacktrace-Fehler: {_tb_e}"
+            )
         debug_level = getattr(self, "debug_level", 0)
         start_time = time.monotonic()
         call_id = f"register-{int(time.time() * 1000)}-{id(self)}"
@@ -58367,6 +58888,49 @@ class FFmpegManager:
                                 f"(Name: {_pinfo_rt.name})",
                             )
 
+                    # ▼▼▼ [FIX-v9] Dispatcher-Selbstheilung ▼▼▼
+                    try:
+                        _ap_disp_before = getattr(ap, "_dispatcher", None)
+                        _ap_disp_thread = getattr(ap, "_dispatcher_thread", None)
+                        _ap_disp_started = getattr(ap, "_dispatcher_started", None)
+                        _ap_disp_queue_attr = getattr(ap, "_raw_audio_queue", None)
+                        _log(
+                            1,
+                            f"[FIX-v9] VOR register-Selbstheilung: "
+                            f"ap={id(ap) if ap else None}, "
+                            f"_dispatcher={_ap_disp_before is not None}, "
+                            f"_dispatcher_thread={_ap_disp_thread is not None and _ap_disp_thread.is_alive() if _ap_disp_thread else False}, "
+                            f"_dispatcher_started={_ap_disp_started}, "
+                            f"_raw_audio_queue={_ap_disp_queue_attr is not None}, "
+                            f"pinfo.read_queue={id(pinfo.read_queue) if pinfo.read_queue else None}"
+                        )
+                        if _ap_disp_before is None:
+                            _log(2, "[FIX-v9] _dispatcher=None → versuche _start_dispatcher()")
+                            _sd = getattr(ap, "_start_dispatcher", None)
+                            if callable(_sd):
+                                try:
+                                    _sd_result = _sd()
+                                    _log(1, f"[FIX-v9] _start_dispatcher() Ergebnis: {_sd_result}")
+                                except Exception as _sd_exc:
+                                    _log(1, f"[FIX-v9] _start_dispatcher() Exception: {_sd_exc}")
+                            else:
+                                _log(1, "[FIX-v9] _start_dispatcher ist nicht callable")
+                            import time as _t_v9
+                            # [FIX-v11] Wartezeit reduziert: 50 → 5 Iterationen (500ms)
+                            #   Die Selbstheilung in register_process wartete 5s,
+                            #   obwohl der Dispatcher-Thread bereits läuft. Das
+                            #   führte zu 5s Registrierungs-Delay. Jetzt 500ms.
+                            for _waited in range(5):
+                                if getattr(ap, "_dispatcher", None) is not None:
+                                    _log(1, f"[FIX-v11] _dispatcher nach {_waited*100}ms gesetzt")
+                                    break
+                                _t_v9.sleep(0.1)
+                            _after = getattr(ap, "_dispatcher", None)
+                            _log(1, f"[FIX-v9] NACH Wartezeit: _dispatcher={_after is not None}")
+                    except Exception as _fix9_e:
+                        _log(1, f"[FIX-v9] Selbstheilung-Fehler: {_fix9_e}")
+                    # ▲▲▲ ENDE FIX-v9 ▲▲▲
+
                     if hasattr(ap, "_dispatcher") and ap._dispatcher is not None:
                         dispatcher = ap._dispatcher
                         if hasattr(dispatcher, "_queue"):
@@ -58417,6 +58981,43 @@ class FFmpegManager:
                             _log(3, "✅ dispatcher._queue nachgesetzt")
                             queue_connected = True
 
+                    # ▼▼▼ [FIX-v10] Queue-Fallback Thread-basiert ▼▼▼
+                    #   Der Dispatcher ist in neueren Versionen
+                    #   thread-basiert (_dispatcher_thread + _raw_audio_queue),
+                    #   ohne separates _dispatcher-Objekt. register_process
+                    #   erkennt das nicht → queue_connected bleibt False.
+                    #   Fix: Wenn Dispatcher-Thread lebt und
+                    #   _raw_audio_queue == pinfo.read_queue, ist die
+                    #   Verbindung logisch korrekt.
+                    if not queue_connected:
+                        try:
+                            _disp_thread = getattr(ap, "_dispatcher_thread", None)
+                            _raw_q = getattr(ap, "_raw_audio_queue", None)
+                            _dispatcher_started = bool(getattr(ap, "_dispatcher_started", False))
+                            _disp_thread_alive = (
+                                _disp_thread is not None
+                                and getattr(_disp_thread, "is_alive", lambda: False)()
+                            )
+                            _raw_q_matches = _raw_q is pinfo.read_queue
+                            _log(
+                                1,
+                                f"[FIX-v10] Queue-Fallback-Check: "
+                                f"dispatcher_started={_dispatcher_started}, "
+                                f"thread_alive={_disp_thread_alive}, "
+                                f"raw_q_matches={_raw_q_matches}, "
+                                f"raw_q={'None' if _raw_q is None else str(id(_raw_q))}, "
+                                f"read_q={id(pinfo.read_queue)}"
+                            )
+                            if _dispatcher_started and _disp_thread_alive and _raw_q_matches:
+                                queue_connected = True
+                                _log(
+                                    1,
+                                    "[FIX-v10] ✅ queue_connected=True via Thread-Fallback "
+                                    "(Dispatcher-Thread lebt, raw_queue == read_queue)"
+                                )
+                        except Exception as _e10:
+                            _log(1, f"[FIX-v10] Fallback-Fehler: {_e10}")
+                    # ▲▲▲ ENDE FIX-v10 ▲▲▲
                     if not queue_connected:
                         if hasattr(ap, "_pending_queue"):
                             ap._pending_queue = pinfo.read_queue
@@ -60875,7 +61476,7 @@ class FFmpegManager:
         pinfo.read_thread = None
         pinfo.read_queue = None
         pinfo.read_stop = None
-        pinfo.read_buffer = b""
+        pinfo.read_buffer = bytearray()  # [FIX-v14] war b""
 
         if DEBUG_LEVEL >= 3:
             log_debug("ffmpeg", "_stop_read_thread done for %s", process_id)
@@ -61312,7 +61913,7 @@ class FFmpegManager:
         if pinfo.read_buffer:
             collected.append(pinfo.read_buffer)
             remaining -= len(pinfo.read_buffer)
-            pinfo.read_buffer = b""
+            pinfo.read_buffer = bytearray()  # [FIX-v14] war b""
             if DEBUG_LEVEL >= 4:
                 log_debug(
                     "ffmpeg",
@@ -62701,28 +63302,40 @@ class FFmpegManager:
         else:
             threads = 2
 
+        # [FIX-v27b] +nobuffer (sofortiger Exit bei MPEG-TS-Pipe) entfernt,
+        #   +discardcorrupt entfernt (verwirft Frames bei Wallclock-Timestamps),
+        #   probesize/analyzeduration auf 5M erhöht (Format-Erkennung).
+        # [FIX-v29] Kleine probesize/analyzeduration für schnellen Start.
+        #   -probesize 5M blockierte ffmpeg bei langsamen yt-dlp-Streams
+        #   (5MB = ~50s bei 100 kB/s) → Reader bekam 60s keine Daten.
+        #   -analyzeduration 100k = 100ms, -probesize 32k = 32kB.
+        #   +genpts entfernt (MPEG-TS hat eigene PTS → Kollision).
+        # [FIX-v35] probesize/analyzeduration auf 10M erhöht.
+        #   YouTube/TikTok HLS-Streams haben separate Audio-Streams, die
+        #   mit 32k/100k nicht analysiert werden können → "0 channels".
+        #   10M gibt FFmpeg genug Daten, um den Audio-Stream zu erkennen.
         if is_live or profile in ("realtime", "low_latency"):
             bufsize = "1024k"
-            analyzeduration = "2M"
-            probesize = "1M"
-            extra_flags = "+genpts+discardcorrupt+fastseek+nobuffer"
-            mode_label = "Live/Low-Latency"
+            analyzeduration = "10M"
+            probesize = "10M"
+            extra_flags = "+fastseek"
+            mode_label = "Live/Low-Latency [FIX-v35]"
         else:
             bufsize = bufsize_default
-            analyzeduration = "2M"
-            probesize = "1M"
-            extra_flags = "+genpts+discardcorrupt+fastseek"
-            mode_label = "VOD/Pipe"
+            analyzeduration = "10M"
+            probesize = "10M"
+            extra_flags = "+fastseek"
+            mode_label = "VOD/Pipe [FIX-v35]"
 
-        if _debug_level >= 3:
-            logger.debug(
-                "[PIPE-CMD] 🎬 Modus: %s (analyzeduration=%s, probesize=%s)",
-                mode_label,
-                analyzeduration,
-                probesize,
-            )
+        # [FIX-v35] Diagnose: zeige die tatsächlichen Analyse-Werte (immer)
+        logger.info(
+            "[PIPE-CMD] 🎬 Modus: %s (analyzeduration=%s, probesize=%s)",
+            mode_label,
+            analyzeduration,
+            probesize,
+        )
 
-        log_level = "info" if _debug_level >= 3 else "warning"
+        log_level = "info"  # [FIX-v29] immer info (Diagnose)
         cmd: list[str] = [
             "ffmpeg",
             "-hide_banner",
@@ -62805,7 +63418,11 @@ class FFmpegManager:
             ]
         )
 
-        if is_live:
+        # [FIX-v27] -use_wallclock_as_timestamps 1 ENTFERNT bei pipe:0
+        #   yt-dlp liefert MPEG-TS mit eigenen Timestamps. Wallclock würde
+        #   diese überschreiben → Frames passen nicht mehr → Crash.
+        #   (Falls du es zurückbrauchst: nur bei nicht-pipe Input setzen)
+        if False and is_live:
             cmd.extend(["-use_wallclock_as_timestamps", "1"])
 
         if _force_fmt_valid:
@@ -62823,6 +63440,15 @@ class FFmpegManager:
                 _effective_force_fmt,
             )
 
+        # [FIX-v35] -probesize/-analyzeduration müssen VOR -i stehen
+        #   (FFmpeg-Input-Optionen). Sind sie bereits gesetzt? Wenn nicht,
+        #   hier einfügen (Sicherheitsnetz).
+        _has_probesize = any(p == "-probesize" for p in cmd)
+        _has_analyzeduration = any(p == "-analyzeduration" for p in cmd)
+        if not _has_probesize:
+            cmd.extend(["-probesize", probesize])
+        if not _has_analyzeduration:
+            cmd.extend(["-analyzeduration", analyzeduration])
         cmd.extend(["-i", "pipe:0"])
         audio_filter: str | None = None
 
@@ -93671,6 +94297,8 @@ class InstallDependencyDialog(BaseDialog):
                 "loky",
                 "requests",
                 "aiohttp",
+                "yt-dlp-ejs", 
+                "deno",
             },
         ),
     }
@@ -93685,8 +94313,9 @@ class InstallDependencyDialog(BaseDialog):
     }
 
     PACKAGE_GROUP_HIGHLIGHTED: ClassVar[frozenset[str]] = frozenset({"basis"})
+    YOUTUBE_PYTHON_PACKAGES: ClassVar[set[str]] = {"yt-dlp-ejs", "deno"}
     CRITICAL_PYTHON_PACKAGES: ClassVar[set[str]] = (
-        BASIS_PYTHON_PACKAGES | FEATURE_PYTHON_PACKAGES
+        BASIS_PYTHON_PACKAGES | FEATURE_PYTHON_PACKAGES | YOUTUBE_PYTHON_PACKAGES
     )
 
     _PYTHON_PACKAGE_MODULE_MAP: ClassVar[dict[str, str]] = {
@@ -93710,6 +94339,8 @@ class InstallDependencyDialog(BaseDialog):
         "pywin32": "win32api",
         "loky": "loky",
         "nltk": "nltk",
+        "yt-dlp-ejs": "yt_dlp_ejs",
+        "deno": "deno",
     }
 
     SYSTEM_PACKAGES: ClassVar[dict[str, dict[str, str]]] = {
@@ -93724,9 +94355,12 @@ class InstallDependencyDialog(BaseDialog):
             "apt": "yt-dlp",
             "pacman": "yt-dlp",
             "brew": "yt-dlp",
-            "pip": "yt-dlp",
+            "pip": "yt-dlp[default,deno]",
             "winget": "yt-dlp.yt-dlp",
         },
+        "deno": {
+            "pip": "deno",
+        },        
         "vlc": {"apt": "vlc", "pacman": "vlc", "brew": "vlc", "winget": "VideoLAN.VLC"},
         "espeak": {
             "apt": "espeak",
@@ -95806,6 +96440,22 @@ class InstallDependencyDialog(BaseDialog):
                 False,
             ),
             (
+                "yt-dlp-ejs",
+                "yt-dlp-ejs (YouTube JS-Solver)",
+                "yt_dlp_ejs",
+                "yt-dlp-ejs",
+                True,   # critical
+                False,
+            ),
+            (
+                "deno",
+                "Deno (JS-Laufzeit für YouTube)",
+                "deno",
+                "deno",
+                True,   # critical
+                False,
+            ),
+            (
                 "pywin32",
                 "pywin32 (Windows only)",
                 "win32api",
@@ -95814,7 +96464,6 @@ class InstallDependencyDialog(BaseDialog):
                 True,
             ),
         ]
-
         if not hasattr(self, "_package_availability_cache"):
             self._package_availability_cache: dict[str, bool] = {}
         if not hasattr(self, "_package_version_cache"):
@@ -121246,8 +121895,60 @@ class DragonWhispererGUI:
                 except Exception as _live_exc:
                     _log_warning(f"Synchroner Live-Check fehlgeschlagen: {_live_exc}")
 
+            # ▼▼▼ NEU (Twitch-Live-Erkennung) – Quelle: S15/Bug U ▼▼▼
+            if not is_live and is_twitch:
+                try:
+                    import subprocess as _tw_sub
+
+                    _tw_proc = _tw_sub.run(
+                        ["yt-dlp", "--print", "live_status", url],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    if _tw_proc.returncode == 0:
+                        _tw_status = (_tw_proc.stdout or "").strip().lower()
+                        if _tw_status == "is_live":
+                            is_live = True
+                            _source = "yt-dlp print live_status (is_live)"
+                        elif _tw_status in ("not_live", "was_live", "post_live"):
+                            _source = f"yt-dlp print live_status ({_tw_status})"
+                        _log_step(
+                            "VALIDATE",
+                            f"Twitch live_status: {_tw_status!r}",
+                        )
+                except Exception as _tw_exc:
+                    _log_warning(f"Twitch Live-Check fehlgeschlagen: {_tw_exc}")
+            # ▲▲▲ ENDE Twitch-Live-Erkennung ▲▲▲
+
+            # [FIX-v36] TikTok-Live-Erkennung
+            #   TikTok-Seiten-URLs (tiktok.com/@user/live) enthalten /live,
+            #   aber die extrahierte HLS-URL (tiktokcdn.com) NICHT.
+            #   Beide sollen als live erkannt werden.
+            if not is_live and (
+                "tiktok.com" in url.lower()
+                or "tiktokcdn" in url.lower()
+                or "tiktokv.com" in url.lower()
+            ):
+                is_live = True
+                _source = "tiktok-erkennung"
+                _log_step(
+                    "VALIDATE",
+                    f"TikTok-Live erkannt via URL: {url[:80]}",
+                )
+            # ▲▲▲ ENDE TikTok-Live-Erkennung ▲▲▲
+
+            # ── Fallback: URL-Heuristik ──────────────────────────────────────
             if not is_live:
-                is_live = "/live" in url or "live=1" in url
+                # ttvnw.net = Twitch-HLS-CDN → nur bei aktiven Live-Streams
+                # liefert yt-dlp -g eine solche URL. Also: wenn die URL von dort
+                # kommt, ist der Stream definitiv live.
+                is_live = (
+                    "/live" in url
+                    or "live=1" in url
+                    or "ttvnw.net" in url.lower()
+                )
                 _source = "url_heuristik"
         else:
             _source = "parameter"
@@ -121268,15 +121969,15 @@ class DragonWhispererGUI:
         #   im Sinne des Direct-Modus — die Playlist wächst kontinuierlich
         #   und muss vom Reader nachgeladen werden. Direct-Modus liest sie
         #   einmalig → Stream stirbt nach ~2 min. Pipe-Modus behebt das.
-        if is_twitch and is_direct_url:
-            _log_warning(
-                "Twitch-HLS als direkte Audio-URL übergeben – erzwinge Pipe-Modus"
-            )
-            is_direct_url = False
-            _log_step(
-                "FALLBACK",
-                "✅ Twitch: is_direct_url auf False gesetzt (Pipe-Modus)",
-            )
+#        if is_twitch and is_direct_url:
+#            _log_warning(
+#                "Twitch-HLS als direkte Audio-URL übergeben – erzwinge Pipe-Modus"
+#            )
+#            is_direct_url = False
+#            _log_step(
+#                "FALLBACK",
+#                "✅ Twitch: is_direct_url auf False gesetzt (Pipe-Modus)",
+#            )
 
         ap = getattr(self, "audio_processor", None)
         if ap is None:
@@ -121612,9 +122313,125 @@ class DragonWhispererGUI:
         success = False
         final_error = None
         used_mode = "direct" if is_direct_url else "pipe"
+        # [FIX-v19] original_url intelligent aus übergeordneten Quellen
+        #   Wenn url eine HLS-URL ist (ttvnw.net, .m3u8, googlevideo),
+        #   suche die originale Seiten-URL in diversen Attributen.
+        _orig_url_v19 = url
+        _vl_v19 = url.lower()
+        # [FIX-v23] self._original_stream_url DIREKT prüfen
+        #   (Die Schleife weiter unten durchsucht alte Attribute;
+        #   _original_stream_url fehlt in der Liste – direkt prüfen
+        #   ist sicherer und schneller.)
+        try:
+            _local_orig_v23 = getattr(self, "_original_stream_url", None)
+            if (
+                _local_orig_v23
+                and isinstance(_local_orig_v23, str)
+                and _local_orig_v23 != url
+                and "ttvnw.net" not in _local_orig_v23.lower()
+                and ".m3u8" not in _local_orig_v23.lower()
+            ):
+                _orig_url_v19 = _local_orig_v23
+                # [FIX-v34] FIX-v23-Log: ERROR → DEBUG
+                logger.debug(
+                    f"[START-AP][FIX-v23] original_url direkt aus "
+                    f"self._original_stream_url: "
+                    f"{_local_orig_v23[:80]}"
+                )
+        except Exception as _e23:
+            pass
+        # [FIX-v22] Diagnose + globaler Fallback
+        try:
+            _log_v22 = __import__("logging").getLogger("dragon")
+            _global_orig = globals().get("_DW_LAST_ORIGINAL_URL")
+            _local_orig = getattr(self, "_original_stream_url", None)
+            # [FIX-v34] FIX-v22-Diagnose: ERROR → DEBUG
+            _log_v22.debug(
+                f"[START-AP][FIX-v22] Diagnose: "
+                f"id(self)={id(self)}, "
+                f"self._original_stream_url={_local_orig!r}, "
+                f"globals._DW_LAST_ORIGINAL_URL={_global_orig!r}"
+            )
+            # Fallback: global nutzen, wenn lokal fehlt
+            if (
+                not _local_orig
+                and _global_orig
+                and isinstance(_global_orig, str)
+                and _global_orig != url
+                and "ttvnw.net" not in _global_orig.lower()
+                and ".m3u8" not in _global_orig.lower()
+            ):
+                self._original_stream_url = _global_orig
+                _log_v22.error(
+                    f"[START-AP][FIX-v22] self._original_stream_url "
+                    f"aus globals gesetzt: {_global_orig[:80]}"
+                )
+        except Exception as _e22:
+            pass
+        # [FIX-v22] ENDE
+
+        if (
+            "ttvnw.net" in _vl_v19
+            or ".m3u8" in _vl_v19
+            or "googlevideo.com" in _vl_v19
+        ):
+            # Suche in diversen Attributen
+            for _attr_v19 in (
+                "_original_twitch_url",
+                "_original_source_url",
+                "_current_url",
+                "_original_url",
+                "current_url",
+                "_source_url",
+                "_input_url",
+            ):
+                _cand_v19 = getattr(self, _attr_v19, None)
+                if (
+                    _cand_v19
+                    and isinstance(_cand_v19, str)
+                    and _cand_v19 != url
+                    and "ttvnw.net" not in _cand_v19.lower()
+                    and ".m3u8" not in _cand_v19.lower()
+                ):
+                    _orig_url_v19 = _cand_v19
+                    logger.error(
+                        f"[START-AP][FIX-v19] original_url aus " 
+                        f"self.{_attr_v19}: {_cand_v19[:80]}"
+                    )
+                    break
+            # Prüfe current_stream_info
+            if _orig_url_v19 == url:
+                _si_v19 = getattr(self, "current_stream_info", None)
+                if _si_v19 is not None:
+                    for _si_attr in ("url", "original_url", "webpage_url", "channel_url"):
+                        _si_cand = getattr(_si_v19, _si_attr, None)
+                        if (
+                            _si_cand
+                            and isinstance(_si_cand, str)
+                            and "ttvnw.net" not in _si_cand.lower()
+                            and ".m3u8" not in _si_cand.lower()
+                        ):
+                            _orig_url_v19 = _si_cand
+                            logger.error(
+                                f"[START-AP][FIX-v19] original_url aus "
+                                f"current_stream_info.{_si_attr}: {_si_cand[:80]}"
+                            )
+                            break
+            if _orig_url_v19 == url:
+                logger.error(
+                    f"[START-AP][FIX-v19] ⚠️ Keine Original-URL gefunden – "
+                    f"verwende HLS-URL als Fallback"
+                )
+        else:
+            logger.error(
+                f"[START-AP][FIX-v19] URL ist keine HLS-URL – "
+                f"original_url = url: {url[:80]}"
+            )
+        # [FIX-v19] ENDE
+
         extra_params = {
             "output_queue": getattr(self, "_audio_queue", None),
-            "original_url": url,
+            "original_url": _orig_url_v19,
             "is_live": is_live,
         }
 
@@ -121689,6 +122506,57 @@ class DragonWhispererGUI:
                 )
         except Exception as _pref_exc:
             _log_warning(f"  ⚠️ Nutzer-Präferenz-Übergabe fehlgeschlagen: {_pref_exc}")
+
+        # ▼▼▼ NEU (Bug 2a): FFmpegManager bekommt AudioProcessor-Referenz ▼▼▼
+        #   register_process im FFmpegManager sucht ap über vier Fallbacks
+        #   (self.audio_processor, self._audio_processor, ctx.audio_processor,
+        #   root.audio_processor) und findet keinen – ap bleibt None → Queue
+        #   wird nicht mit AudioProcessor verbunden → Reader-Thread stirbt
+        #   nach 5 s Heartbeat-Timeout ("Queue-verbunden: ❌", "Reader tot").
+        #   Wir injizieren die Referenz direkt, bevor start_processing →
+        #   register_process aufgerufen wird.
+        try:
+            _fm = getattr(self, "ffmpeg_manager", None)
+            if _fm is None:
+                _fm = getattr(self, "_ffmpeg_manager", None)
+            if _fm is not None:
+                _existing = getattr(_fm, "audio_processor", None)
+                if _existing is None:
+                    _fm.audio_processor = ap
+                    _fm._audio_processor = ap
+                    _log_info(
+                        f"🔧 FFmpegManager: audio_processor injiziert "
+                        f"(ID: {id(ap)})"
+                    )
+                elif _existing is not ap:
+                    _log_warning(
+                        f"⚠️ FFmpegManager.audio_processor zeigt auf "
+                        f"{id(_existing)}, gewünscht {id(ap)} – überschreibe"
+                    )
+                    _fm.audio_processor = ap
+                    _fm._audio_processor = ap
+                else:
+                    _log_step(
+                        "DIAG",
+                        f"✅ FFmpegManager hat bereits korrekte ap-Referenz "
+                        f"(ID: {id(ap)})"
+                    )
+            else:
+                _log_warning(
+                    "⚠️ Kein ffmpeg_manager gefunden – Injektion übersprungen"
+                )
+        except Exception as _inj_exc:
+            _log_warning(
+                f"FFmpegManager-Injektion fehlgeschlagen: {_inj_exc}"
+            )
+        # ▲▲▲ ENDE FFmpegManager-Injektion ▲▲▲
+
+        # [FIX-v36] DIAG-1 auf INFO (sichtbar für Diagnose)
+        logger.info(
+            f"[DIAG-1] Rufe ap.start_processing: "
+            f"is_direct_url={is_direct_url}, is_live={is_live}, "
+            f"url={url[:80]}"
+        )
 
         try:
             success = ap.start_processing(
@@ -121852,9 +122720,15 @@ class DragonWhispererGUI:
 
         return False, final_error or error_msg
 
-    def _get_direct_audio_url_fallback(self, url: str, timeout: int = 45) -> str | None:
+    def _get_direct_audio_url_fallback(self, url: str, timeout: int = 120) -> str | None:
         """Holt die direkte Audio-URL mit yt-dlp -g (Fallback, falls
         StreamInfoExtractor keine extract_audio_url hat).
+
+        Timeout: 120s (vorher 45s – TikTok braucht länger).
+        TikTok-Captcha-Umgehung: --cookies-from-browser firefox +
+        --impersonate chrome. Zwei-Pass-Logik:
+          Pass 1: schnell ohne Cookies (für YouTube/Twitch)
+          Pass 2: mit Cookies + Impersonate (für TikTok/Instagram/etc.)
         """
         import subprocess
 
@@ -121867,37 +122741,103 @@ class DragonWhispererGUI:
             )
             return url
 
-        try:
-            logger.debug(f"[AUDIO] 🔍 yt-dlp -g Fallback für {url[:50]}...")
-            cmd = ["yt-dlp", "-f", "bestaudio", "-g", url]
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
+        is_tiktok = "tiktok.com" in url.lower()
+        is_twitch = (
+            "twitch.tv" in url.lower() or "ttvnw.net" in url.lower()
+        )
+        is_youtube = (
+            "youtube.com" in url.lower() or "youtu.be" in url.lower()
+        )
+        # Format-Selektor: bestaudio/best fällt auf Video+Audio zurück,
+        # wenn kein reiner Audio-Stream existiert (z. B. TikTok).
+        format_selector = "bestaudio/best"
+
+        def _run_ytdlp(with_cookies: bool, with_impersonate: bool) -> tuple[int, str, str]:
+            """Führt yt-dlp -g aus und liefert (rc, stdout, stderr)."""
+            cmd = ["yt-dlp", "-f", format_selector, "-g"]
+
+            if with_cookies:
+                browser = getattr(self, "_cookies_browser", "firefox")
+                if (
+                    hasattr(self, "settings")
+                    and self.settings is not None
+                    and hasattr(self.settings, "cookies_browser")
+                ):
+                    browser = self.settings.cookies_browser
+                cmd.extend(["--cookies-from-browser", browser])
+
+            if with_impersonate:
+                # Impersonation (curl_cffi) für TikTok/Instagram – umgeht
+                # TLS-Fingerprint-Blockaden. Für YouTube harmlos.
+                cmd.extend(["--impersonate", "chrome"])
+
+            cmd.append(url)
+
+            logger.debug(f"[AUDIO] 🔍 yt-dlp cmd: {' '.join(cmd[:-1])} <url>")
+
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    check=False,
+                )
+                return proc.returncode, proc.stdout, proc.stderr
+            except subprocess.TimeoutExpired:
+                return -1, "", f"Timeout nach {timeout}s"
+            except Exception as e:
+                return -2, "", f"Exception: {e}"
+
+        # ── Pass 1: ohne Cookies (schnell, für YouTube/Twitch) ────────────
+        rc, stdout, stderr = _run_ytdlp(
+            with_cookies=False,
+            with_impersonate=is_tiktok,
+        )
+
+        if rc == 0:
+            audio_url = stdout.strip().split("\n")[0].strip()
+            if audio_url and audio_url.startswith(("http", "https")):
+                logger.debug(
+                    f"[AUDIO] ✅ yt-dlp -g erfolgreich (Pass 1, ohne Cookies): "
+                    f"{audio_url[:60]}...",
+                )
+                return audio_url
+
+        logger.debug(
+            f"[AUDIO] ⚠️ Pass 1 ohne Cookies fehlgeschlagen (rc={rc}) – "
+            f"versuche Pass 2 mit Cookies+Impersonate",
+        )
+
+        # ── Pass 2: mit Cookies + Impersonate ──────────────────────────────
+        rc2, stdout2, stderr2 = _run_ytdlp(
+            with_cookies=True,
+            with_impersonate=True,
+        )
+
+        if rc2 == 0:
+            audio_url = stdout2.strip().split("\n")[0].strip()
+            if audio_url and audio_url.startswith(("http", "https")):
+                logger.debug(
+                    f"[AUDIO] ✅ yt-dlp -g erfolgreich (Pass 2, mit Cookies): "
+                    f"{audio_url[:60]}...",
+                )
+                return audio_url
+
+        # ── Diagnose: warum beide Passes fehlgeschlagen sind ───────────────
+        if rc == -1 or rc2 == -1:
+            logger.warning(
+                f"[AUDIO] ⚠️ yt-dlp -g Timeout nach {timeout}s "
+                f"(Pass1 rc={rc}, Pass2 rc={rc2})",
             )
-            if result.returncode == 0:
-                audio_url = result.stdout.strip()
-                if audio_url and audio_url.startswith(("http", "https")):
-                    logger.debug(
-                        f"[AUDIO] ✅ yt-dlp -g erfolgreich: {audio_url[:60]}...",
-                    )
-                    return audio_url
-                logger.warning(
-                    f"[AUDIO] ⚠️ yt-dlp -g lieferte keine gültige URL: {audio_url}",
-                )
-            else:
-                logger.warning(
-                    f"[AUDIO] ⚠️ yt-dlp -g fehlgeschlagen (code {result.returncode})",
-                )
-            return None
-        except subprocess.TimeoutExpired:
-            logger.warning(f"[AUDIO] ⚠️ yt-dlp -g Timeout nach {timeout}s")
-            return None
-        except Exception as e:
-            logger.warning(f"[AUDIO] ⚠️ yt-dlp -g Exception: {e}")
-            return None
+        else:
+            err_snippet = (stderr2 or stderr or "unbekannter Fehler").strip()[:200]
+            logger.warning(
+                f"[AUDIO] ⚠️ yt-dlp -g fehlgeschlagen "
+                f"(Pass1 rc={rc}, Pass2 rc={rc2}): {err_snippet}",
+            )
+
+        return None
 
     def _run_audio_processor_with_cleanup(
         self,
@@ -121916,6 +122856,26 @@ class DragonWhispererGUI:
 
         logger = logging.getLogger("dragon")
         debug_level = getattr(self, "debug_level", 0)
+
+        logger.error(
+            f"[DIAG-RUN-AP] _run_audio_processor_with_cleanup AUFGERUFEN: "
+            f"url={url[:80]!r}, model_name={model_name!r}"
+        )
+
+        # [FIX-v20] Original-URL VOR Auflösung speichern
+        self._original_stream_url = url
+        # [FIX-v22] Global speichern – falls _start_audio_processor_with_url
+        #   auf einer anderen Instanz/Klasse läuft, kommt sie so trotzdem dran.
+        globals()["_DW_LAST_ORIGINAL_URL"] = url
+        try:
+            import logging as _log_v22
+            # [FIX-v34] FIX-v22-Log: ERROR → DEBUG
+            _log_v22.getLogger("dragon").debug(
+                f"[START-AP][FIX-v22] Original-URL gesetzt: "
+                f"id(self)={id(self)}, url={url[:80]!r}"
+            )
+        except Exception:
+            pass
 
         if not hasattr(self, "_ap_run_stats"):
             self._ap_run_stats = {
@@ -145174,7 +146134,7 @@ class StreamHandler:
     def _read_chunk(
         self,
         process: subprocess.Popen,
-        timeout: float = 30.0,
+        timeout: float = 60.0,  # [FIX-v15] war 30.0 (Twitch braucht länger)
         chunk_size: int = 320000,
         process_id: str = "unknown",
         extra_debug: bool = False,
@@ -145797,6 +146757,9 @@ class StreamHandler:
             logger.error(f"[READER][{state.process_id}] {msg}")
 
         timeout = getattr(state, "reader_timeout", 30.0)
+        # [FIX-v16] Live-Streams brauchen längeren Timeout
+        if timeout < 60.0:
+            timeout = 60.0
         max_retries = getattr(state, "reader_max_retries", 5)
         retry_delay = 0.5
         chunk_size = getattr(state, "chunk_size", 320000)
@@ -146203,11 +147166,38 @@ class StreamHandler:
             )
 
         ffmpeg = state.ffmpeg
-        process_info = (
-            ffmpeg._processes.get(state.process_id)
-            if hasattr(ffmpeg, "_processes")
-            else None
-        )
+        # [FIX-v32] Inline-Reader-Aktivität prüfen (direkt am FFmpegManager)
+        _v32_inline_last = getattr(ffmpeg, "_inline_reader_last_data", 0) or 0
+        if _v32_inline_last > 0:
+            try:
+                _v32_age = time.time() - _v32_inline_last
+                if _v32_age < 10.0:
+                    # Inline-Reader aktiv in den letzten 10s
+                    state._dead_thread_counter = 0
+                    if is_verbose:
+                        logger.debug(
+                            f"[READER-HEALTH] ✅ Inline-Reader aktiv "
+                            f"(age={_v32_age:.1f}s, "
+                            f"chunks={getattr(ffmpeg, '_inline_reader_chunks', 0)}, "
+                            f"bytes={getattr(ffmpeg, '_inline_reader_bytes', 0)})",
+                            extra={"component": "reader_health"},
+                        )
+                    return True
+            except Exception:
+                pass
+        # [FIX-v12] ProcessInfo unter beiden möglichen Keys suchen
+        process_info = None
+        if hasattr(ffmpeg, "_processes"):
+            process_info = ffmpeg._processes.get(state.process_id)
+            if process_info is None:
+                process_info = ffmpeg._processes.get(
+                    getattr(state, "pid", None)
+                )
+            if process_info is None:
+                # Fallback: nimm den ersten Eintrag (nur ein Prozess aktiv)
+                with contextlib.suppress(Exception):
+                    process_info = next(iter(ffmpeg._processes.values()))
+        # [FIX-v12] Ende ProcessInfo-Suche
 
         if process_info is None:
             logger.warning(
@@ -146225,13 +147215,46 @@ class StreamHandler:
         if read_thread is not None and read_thread.is_alive():
             idle_time = 0.0
             if hasattr(process_info, "last_activity"):
-                idle_time = current_time - process_info.last_activity
+                # [FIX-v13] Zeitbasis-Mismatch beheben:
+                # last_activity ist time.time(), current_time ist monotonic()
+                # → immer positive idle_time berechnen
+                try:
+                    idle_time = time.time() - float(process_info.last_activity)
+                    if idle_time < 0:
+                        idle_time = 0.0
+                except Exception:
+                    idle_time = 0.0
 
             if idle_time > timeout:
+                # [FIX-v31] pipe_mode: last_activity könnte nicht aktualisiert
+                #   sein (z. B. wenn Inline-Reader aktiv ist). Prüfe daher
+                #   zusätzlich, ob die chunks/bytes steigen.
+                _v31_is_pipe = bool(getattr(process_info, "pipe_mode", False))
+                _v31_chunks_now = int(getattr(process_info, "chunks_processed", 0) or 0)
+                _v31_bytes_now = int(getattr(process_info, "bytes_read", 0) or 0)
+                _v31_chunks_prev = int(getattr(state, "_v31_chunks_prev", 0) or 0)
+                _v31_bytes_prev = int(getattr(state, "_v31_bytes_prev", 0) or 0)
+                _v31_chunks_growing = _v31_chunks_now > _v31_chunks_prev
+                _v31_bytes_growing = _v31_bytes_now > _v31_bytes_prev
+                state._v31_chunks_prev = _v31_chunks_now
+                state._v31_bytes_prev = _v31_bytes_now
+                if _v31_is_pipe and (_v31_chunks_growing or _v31_bytes_growing):
+                    # Daten fließen! Health-Check ist false-positive.
+                    if is_verbose:
+                        logger.debug(
+                            f"[READER-HEALTH] ✅ pipe_mode: chunks {_v31_chunks_prev}→{_v31_chunks_now}, "
+                            f"bytes {_v31_bytes_prev}→{_v31_bytes_now} – trotz idle_time={idle_time:.1f}s gesund",
+                            extra={"component": "reader_health"},
+                        )
+                    state._dead_thread_counter = 0
+                    return True
                 logger.warning(
                     f"[READER-HEALTH] ⚠️ Reader-Thread lebt, aber inaktiv seit {idle_time:.1f}s (>{timeout}s) – starte neu",
                     extra={"component": "reader_health"},
                 )
+                # [FIX-v14] Neustart-Delay: 500ms → 5s (verhindert schnelle Loop)
+                import time as _t14
+                _t14.sleep(5.0)
                 self._restart_reader_thread(state)
                 state._reader_restart_count += 1
                 return False
@@ -147967,7 +148990,7 @@ class StreamHandler:
                 logger.debug("Read queue cleared before restart.")
 
             if hasattr(self, "_read_buffer"):
-                self._read_buffer = b""
+                self._read_buffer = bytearray()  # [FIX-v14] war b""
             if hasattr(self, "_reader_stop_event"):
                 self._reader_stop_event.clear()
 
@@ -173933,6 +174956,12 @@ class AudioProcessor:
         logger = logging.getLogger("dragon")
         start_time = time.monotonic()
         call_id = f"start-{int(time.time() * 1000)}-{id(self)}"
+        # [FIX-v33] DIAG-STARTPROC: ERROR → DEBUG
+        logger.debug(
+            f"[DIAG-STARTPROC] start_processing AUFGERUFEN: "
+            f"is_direct_url={is_direct_url}, url={url[:80]!r}, "
+            f"kwargs_keys={list(kwargs.keys())}"
+        )
 
         if not hasattr(self, "_start_processing_lock"):
             self._start_processing_lock = threading.RLock()
@@ -174390,6 +175419,29 @@ class AudioProcessor:
 
             logger.debug("[PROCESSOR] Starting dispatcher...")
             self._start_dispatcher()
+            # [FIX-v9-STARTDISP] Post-Check nach _start_dispatcher()
+            try:
+                _post_disp = getattr(self, "_dispatcher", None)
+                _post_thr = getattr(self, "_dispatcher_thread", None)
+                # [FIX-v34] FIX-v9-Log: ERROR → DEBUG
+                logger.debug(
+                    f"[FIX-v9-STARTDISP] Nach _start_dispatcher(): "
+                    f"_dispatcher={_post_disp is not None}, "
+                    f"_dispatcher_thread={_post_thr is not None and _post_thr.is_alive() if _post_thr else False}"
+                )
+                if _post_disp is None and _post_thr is not None and _post_thr.is_alive():
+                    # [FIX-v10] Wartezeit reduziert (500ms statt 5s)
+                    import time as _t_post
+                    for _w in range(5):
+                        if getattr(self, "_dispatcher", None) is not None:
+                            logger.error(f"[FIX-v9-STARTDISP] _dispatcher nach {_w*100}ms gesetzt")
+                            break
+                        _t_post.sleep(0.1)
+                    if getattr(self, "_dispatcher", None) is None:
+                        logger.error("[FIX-v9-STARTDISP] ⚠️ _dispatcher bleibt None nach 500ms")
+            except Exception as _e4:
+                logger.error(f"[FIX-v9-STARTDISP] Fehler: {_e4}")
+            # ENDE FIX-v9-STARTDISP
             time.sleep(0.05)
 
             if not self._dispatcher_thread or not self._dispatcher_thread.is_alive():
@@ -179080,6 +180132,11 @@ class AudioProcessor:
         import time
 
         logger = logging.getLogger("dragon")
+        # [FIX-v33] DIAG-PROCESSLOOP: ERROR → DEBUG
+        logger.debug(
+            f"[DIAG-PROCESSLOOP] _process_loop_enhanced AUFGERUFEN: "
+            f"url={url[:80]!r}"
+        )
         debug_level = getattr(self, "debug_level", 0)
 
         _loop_t0 = time.perf_counter()
@@ -179819,6 +180876,14 @@ class AudioProcessor:
         import psutil
 
         logger = logging.getLogger("dragon")
+        # [FIX-v33] DIAG-FFMPEGPROC auf DEBUG-Level (kein ERROR-Spam)
+        logger.debug(
+            f"[DIAG-FFMPEGPROC] _start_ffmpeg_process AUFGERUFEN: "
+            f"url={url[:80]!r}, "
+            f"audio_url={'None' if audio_url is None else audio_url[:60]!r}, "
+            f"is_live={is_live}, "
+            f"is_youtube={'youtube.com' in url.lower() or 'youtu.be' in url.lower()}"
+        )
         debug_level = getattr(self, "debug_level", 0)
         start_time = time.time()
         call_id = f"{int(start_time * 1000)}-{os.getpid()}"
@@ -179831,8 +180896,57 @@ class AudioProcessor:
             "_ffmpeg_emergency_attempts",
             0,
         )
+        # [FIX-v26] Stream-Health-Tracking (für GUI-Anzeige)
+        self._stream_health = {
+            "started_at": start_time,
+            "bytes_total": 0,
+            "chunks_total": 0,
+            "last_chunk_at": start_time,
+            "last_error": None,
+            "ytdlp_alive": True,
+            "ffmpeg_alive": True,
+            "platform_detected": None,
+        }
+        try:
+            _vl_h = url.lower() if url else ""
+            _health_platforms = (
+                ("youtube", ("youtube.com", "youtu.be")),
+                ("twitch", ("twitch.tv", "ttvnw.net")),
+                ("tiktok", ("tiktok.com", "tiktokcdn")),
+                ("kick", ("kick.com",)),
+                ("rumble", ("rumble.com",)),
+                ("facebook", ("facebook.com", "fb.watch")),
+                ("twitter", ("twitter.com", "x.com")),
+                ("instagram", ("instagram.com",)),
+                ("vimeo", ("vimeo.com",)),
+                ("dailymotion", ("dailymotion.com",)),
+            )
+            for _h_platform, _h_patterns in _health_platforms:
+                if any(_h_pat in _vl_h for _h_pat in _h_patterns):
+                    self._stream_health["platform_detected"] = _h_platform
+                    break
+        except Exception:
+            pass
 
         _is_local_source = self._is_local_file_url(url)
+
+        # ▼▼▼ [FIX audio_url-Fallback] audio_url=url bei HLS-URL ▼▼▼
+        if audio_url is None:
+            _url_l = url.lower()
+            if (
+                ".m3u8" in _url_l
+                or "ttvnw.net" in _url_l
+                or "googlevideo.com" in _url_l
+                or "manifest" in _url_l
+                or (url.startswith(("http://", "https://"))
+                    and any(ext in _url_l for ext in (".mp4", ".m4a", ".webm", ".ts")))
+            ):
+                audio_url = url
+                logger.error(
+                    f"[DIAG-FFMPEGPROC] 🔧 audio_url war None → "
+                    f"nutze url als audio_url (HLS erkannt): {url[:80]}"
+                )
+        # ▲▲▲ ENDE audio_url-Fallback ▲▲▲
 
         if debug_level >= 1:
             logger.debug("=" * 80)
@@ -180028,16 +181142,45 @@ class AudioProcessor:
                     max_attempts,
                 )
 
+            # [FIX-v26] Plattform-Erkennung erweitert
+            _live_pipe_platforms = (
+                "twitch.tv", "ttvnw.net",
+                "youtube.com", "youtu.be", "googlevideo.com",
+                "tiktok.com", "tiktokcdn.com", "tiktokv.com",
+                "kick.com", "kick.tv",
+                "rumble.com",
+                "facebook.com", "fb.watch",
+                "twitter.com", "x.com", "video.twimg.com",
+                "instagram.com", "cdninstagram.com",
+                "vimeo.com", "vimeocdn.com",
+                "dailymotion.com", "dmcdn.net",
+                "trovo.live", "dlive.tv", "odysee.com",
+            )
             _live_pipe_required = is_live and any(
-                _d in url_lower
-                for _d in (
-                    "kick.com",
-                    "twitch.tv",
-                    "rumble.com",
-                    "tiktok.com",
-                    "facebook.com",
-                    "fb.watch",
+                _d in url_lower for _d in _live_pipe_platforms
+            )
+            # [FIX-v36] TikTok-HLS auch ohne is_live → Pipe-Modus
+            #   (TikTok-HLS-URLs enthalten kein /live, brauchen aber Pipe)
+            _is_tiktok_v36 = (
+                "tiktok.com" in url_lower
+                or "tiktokcdn" in url_lower
+                or "tiktokv.com" in url_lower
+            )
+            if not _live_pipe_required and _is_tiktok_v36:
+                _live_pipe_required = True
+                logger.info(
+                    "[FFMPEG][FIX-v36] TikTok-HLS → Pipe-Modus erzwungen "
+                    "(is_live=%s, url=%s)",
+                    is_live, url_lower[:80],
                 )
+            # [FIX-v33] DIAG-ATTEMPT: ERROR → DEBUG
+            logger.debug(
+                f"[DIAG-ATTEMPT] Attempt {attempt}/{max_attempts}: "
+                f"is_live={is_live}, "
+                f"audio_url={'None' if audio_url is None else 'set'}, "
+                f"is_youtube={is_youtube}, "
+                f"_is_local_source={_is_local_source}, "
+                f"_live_pipe_required={_live_pipe_required}"
             )
             if _live_pipe_required:
                 if debug_level >= 2:
@@ -180484,15 +181627,27 @@ class AudioProcessor:
         cancel_event: threading.Event | None = None,
         **kwargs,
     ) -> subprocess.Popen | None:
-        """Startet FFmpeg direkt mit einer Audio-URL."""
+        """Startet FFmpeg direkt mit einer Audio-URL.
+
+        Header-Handling:
+          - User-Agent: moderner Chrome (für alle Plattformen)
+          - Referer/Origin: plattformspezifisch (YouTube / Twitch / TikTok)
+          - Header werden als EIN -headers-Argument übergeben (FFmpeg-Regel:
+            mehrere -headers überschreiben sich gegenseitig)
+          - \\r\\n ist Pflicht-Trenner und -Abschluss
+        """
         import contextlib
         import inspect
         import logging
+        import queue  # ▼ BUGFIX: wird in _direct_reader_loop verwendet (except queue.Full)
         import select
         import subprocess
         import threading
         import time
 
+        # logger MUSS vor allen logger-Aufrufen zugewiesen sein – sonst
+        # UnboundLocalError (Python behandelt die Variable funktionsweit
+        # als lokal, sobald sie irgendwo zugewiesen wird).
         logger = logging.getLogger("dragon")
         debug_level = getattr(self, "debug_level", 0)
         extraction_id = f"{int(time.time() * 1000)}"
@@ -180523,6 +181678,13 @@ class AudioProcessor:
         output_queue = kwargs.get("output_queue")
         video_url = kwargs.get("video_url", "") or kwargs.get("url", "")
         is_live = kwargs.get("is_live", False)
+
+        # [FIX-v33] DIAG-2-CORRECT: ERROR → DEBUG
+        logger.debug(
+            f"[DIAG-2-CORRECT] _start_ffmpeg_direct AUFGERUFEN: "
+            f"audio_url={audio_url[:80]!r}, is_live={is_live}, "
+            f"register_in_manager={register_in_manager}"
+        )
         for _collision_key in ("video_url", "url", "output_queue", "is_live"):
             kwargs.pop(_collision_key, None)
 
@@ -180617,20 +181779,60 @@ class AudioProcessor:
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) "
                     "Chrome/135.0.0.0 Safari/537.36",
-                    "-headers",
-                    "Referer: https://www.youtube.com/",
-                    "-reconnect",
-                    "1",
-                    "-reconnect_streamed",
-                    "1",
-                    "-reconnect_at_eof",
-                    "1",
-                    "-reconnect_delay_max",
-                    "30",
-                    "-probesize",
-                    "5M",
-                    "-analyzeduration",
-                    "5M",
+                ],
+            )
+
+            # ▼▼▼ Plattform-spezifische HTTP-Header (Twitch-403-Fix) ▼▼▼
+            #   Twitch/CloudFront: braucht Referer + Origin, sonst 403.
+            #   YouTube/googlevideo: braucht Referer youtube.com.
+            #   TikTok: braucht Referer + Origin tiktok.com.
+            #   Default: keine Header (manche CDNs lehnen fremde Referer ab).
+            #
+            #   FFmpeg-Regel: -headers darf nur EINMAL vorkommen – mehrere
+            #   -headers-Aufrufe überschreiben sich gegenseitig. Alle Header
+            #   werden in EINEM String mit \r\n-Trenner zusammengefasst.
+            #   Das abschließende \r\n ist zwingend erforderlich.
+            _url_lower = audio_url.lower()
+            _header_lines: list[str] = []
+            _platform = "generic"
+            if (
+                "youtube.com" in _url_lower
+                or "youtu.be" in _url_lower
+                or "googlevideo.com" in _url_lower
+            ):
+                _header_lines.append("Referer: https://www.youtube.com/")
+                _platform = "youtube"
+            elif "twitch.tv" in _url_lower or "ttvnw.net" in _url_lower:
+                _header_lines.append("Referer: https://www.twitch.tv/")
+                _header_lines.append("Origin: https://www.twitch.tv")
+                _platform = "twitch"
+            elif "tiktok.com" in _url_lower or "tiktokcdn" in _url_lower:
+                _header_lines.append("Referer: https://www.tiktok.com/")
+                _header_lines.append("Origin: https://www.tiktok.com")
+                _platform = "tiktok"
+
+            if _header_lines:
+                _headers_value = "\r\n".join(_header_lines) + "\r\n"
+                ffmpeg_cmd.extend(["-headers", _headers_value])
+                logger.debug(
+                    f"[FFMPEG-DIRECT-{extraction_id}] 🍪 Header gesetzt "
+                    f"(platform={_platform}, {len(_header_lines)} Zeile(n))",
+                )
+            else:
+                logger.debug(
+                    f"[FFMPEG-DIRECT-{extraction_id}] ℹ️ Keine plattform-"
+                    f"spezifischen Header (platform=generic)",
+                )
+            # ▲▲▲ ENDE Header-Setup ▲▲▲
+
+            ffmpeg_cmd.extend(
+                [
+                    "-reconnect", "1",
+                    "-reconnect_streamed", "1",
+                    "-reconnect_at_eof", "1",
+                    "-reconnect_delay_max", "30",
+                    "-probesize", "5M",
+                    "-analyzeduration", "5M",
                 ],
             )
 
@@ -180724,6 +181926,7 @@ class AudioProcessor:
 
         time.sleep(0.3)
         stderr_data = ""
+        # [FIX-v13] stderr lesen + auf ERROR loggen (Diagnose)
         if ff_proc.stderr:
             ready, _, _ = select.select([ff_proc.stderr], [], [], 0.5)
             if ready:
@@ -180865,7 +182068,12 @@ class AudioProcessor:
                         "url": video_url,
                         "video_url": video_url,
                         "is_live": is_live,
-                        "start_reader": not _is_local_source,
+                        # [FIX-v9] start_reader: FFmpegManager-Reader
+                        # vermeiden, wenn der Inline-Reader läuft
+                        "start_reader": False,  # _is_local_source-Fall hat eigenen Reader
+                        # [FIX-v32] pipe_mode=True – Health-Check prüft dann
+                        #   chunks_processed/bytes_read-Wachstum
+                        "pipe_mode": True,
                     }
                     for key, value in param_map.items():
                         if key in params:
@@ -180875,6 +182083,82 @@ class AudioProcessor:
                         f"[FFMPEG-DIRECT-{extraction_id}] 🔄 Registriere mit: "
                         f"{args_to_pass}",
                     )
+                    # ▼▼▼ [FIX-v9-DIAG] Vollständiger State vor register_process ▼▼▼
+                    try:
+                        _diag_ap = self
+                        _diag_attrs = [
+                            "audio_processor", "_audio_processor",
+                            "_dispatcher", "_dispatcher_thread", "_dispatcher_queue",
+                            "_raw_audio_queue", "_queue", "_dispatcher_started",
+                            "_transcription_callback", "_state"
+                        ]
+                        _diag_vals = {}
+                        for _attr in _diag_attrs:
+                            try:
+                                _val = getattr(_diag_ap, _attr, "<<missing>>")
+                                if callable(_val) and _attr.endswith("_queue"):
+                                    _diag_vals[_attr] = "<method>"
+                                elif _val is None:
+                                    _diag_vals[_attr] = "None"
+                                elif isinstance(_val, (int, float, str, bool)):
+                                    _diag_vals[_attr] = _val
+                                else:
+                                    _diag_vals[_attr] = f"<{type(_val).__name__} id={id(_val)}>"
+                            except Exception as _e:
+                                _diag_vals[_attr] = f"<<error: {_e}>>"
+                        logger.error(
+                            f"[FFMPEG-DIRECT-{extraction_id}] [FIX-v9-DIAG] "
+                            f"State-Dump: {_diag_vals}"
+                        )
+                    except Exception as _diag_e:
+                        logger.error(
+                            f"[FFMPEG-DIRECT-{extraction_id}] [FIX-v9-DIAG] "
+                            f"State-Dump Fehler: {_diag_e}"
+                        )
+                    # ▲▲▲ ENDE FIX-v9-DIAG ▲▲▲
+
+                    # ▼▼▼ [FIX-v8a] FFmpegManager.audio_processor + Dispatcher-Queue ▼▼▼
+                    try:
+                        _ap_self = self
+                        _fm_ap = getattr(ffmpeg_manager, "audio_processor", None)
+                        logger.error(
+                            f"[FFMPEG-DIRECT-{extraction_id}] 🔧 Vor register: "
+                            f"fm.ap={'None' if _fm_ap is None else str(id(_fm_ap))}, "
+                            f"self={id(_ap_self)}, "
+                            f"output_queue={'None' if output_queue is None else str(id(output_queue))}"
+                        )
+                        if _fm_ap is None:
+                            ffmpeg_manager.audio_processor = _ap_self
+                            ffmpeg_manager._audio_processor = _ap_self
+                            logger.error(
+                                f"[FFMPEG-DIRECT-{extraction_id}] 🔧 INJIZIERT: "
+                                f"ffmpeg_manager.audio_processor = self (id={id(_ap_self)})"
+                            )
+                        _disp = getattr(_ap_self, "_dispatcher", None)
+                        if _disp is None:
+                            logger.error(
+                                f"[FFMPEG-DIRECT-{extraction_id}] ⚠️ _dispatcher=None auf ap – "
+                                f"Queue-Verbindung wird scheitern!"
+                            )
+                        else:
+                            if getattr(_disp, "_queue", None) is not output_queue:
+                                _disp._queue = output_queue
+                                logger.error(
+                                    f"[FFMPEG-DIRECT-{extraction_id}] 🔧 dispatcher._queue = output_queue "
+                                    f"(id={id(output_queue)})"
+                                )
+                            if getattr(_disp, "_raw_audio_queue", None) is not output_queue:
+                                _disp._raw_audio_queue = output_queue
+                        if getattr(_ap_self, "_raw_audio_queue", None) is not output_queue:
+                            _ap_self._raw_audio_queue = output_queue
+                            logger.error(
+                                f"[FFMPEG-DIRECT-{extraction_id}] 🔧 ap._raw_audio_queue = output_queue"
+                            )
+                    except Exception as _fix_e:
+                        logger.error(
+                            f"[FFMPEG-DIRECT-{extraction_id}] ⚠️ Fix-Fehler: {_fix_e}"
+                        )
+                    # ▲▲▲ ENDE FIX-v8a ▲▲▲
                     result = ffmpeg_manager.register_process(**args_to_pass)
                     logger.debug(
                         f"[FFMPEG-DIRECT-{extraction_id}] ✅ Registrierung "
@@ -181001,6 +182285,24 @@ class AudioProcessor:
                         _direct_reader_stats["chunks"] += 1
                     except Exception:
                         pass
+                # [FIX-v30] Finale Reader-Diagnose
+                try:
+                    # [FIX-v34] Reader-Ende-Diagnose: ERROR → DEBUG
+                    logger.debug(
+                        "[PIPE][%s][FIX-v30] 📊 Reader-Ende: "
+                        "read_calls=%d, bytes_total=%d, "
+                        "chunks_flushed=%d, "
+                        "errors=%d, drops=%d, "
+                        "ff_proc.poll=%s, yt_proc.poll=%s",
+                        call_id, _v30_read_calls, _v30_bytes_total,
+                        reader_stats.get("flushed_chunks", 0),
+                        _v30_read_errors,
+                        reader_stats.get("drops", 0),
+                        ff_proc.poll() if ff_proc else "?",
+                        yt_proc.poll() if yt_proc else "?",
+                    )
+                except Exception:
+                    pass
                 with contextlib.suppress(Exception):
                     if ff_proc.stdout is not None:
                         ff_proc.stdout.close()
@@ -182160,6 +183462,10 @@ class AudioProcessor:
         import time
 
         logger = logging.getLogger("dragon")
+        logger.error(
+            f"[DIAG-3a] _start_pipe_mode AUFGERUFEN: "
+            f"is_live={is_live}, platform={platform!r}"
+        )
         debug_level = getattr(self, "debug_level", 0)
 
         _start_t0 = time.perf_counter()
@@ -182788,7 +184094,7 @@ class AudioProcessor:
                 is_youtube=is_youtube,
                 normal_ending_event=normal_ending_event,
                 process_id=process_id,
-                reader_timeout=30.0,
+                reader_timeout=60.0,  # [FIX-v18] war 30.0 (Live-Stream braucht länger)
                 reader_max_retries=5,
             )
 
