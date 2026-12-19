@@ -436,7 +436,7 @@ import psutil
 DEBUG_LEVEL = 0
 DEBUG_COMPONENTS: list[str] = []
 QUIET_MODE = False
-_TESTING = False
+_TESTING = os.environ.get("DW_TEST_MODE", "0") == "1"
 MAX_DISPLAY = 20
 
 _DRAGON_LOGGER = None
@@ -490,6 +490,19 @@ except ImportError:
 
 _EXIT_IN_PROGRESS_EVENT = threading.Event()
 _COMPONENT = "config"
+
+# ── P11-P0a-A: Run-Kontext (ID, Start, Counter) ───────────────────────────
+import time as _p11_time  # unabhaengig vom Modul-Level `time`
+_RUN_ID: str = os.urandom(4).hex()  # 8 hex, kein uuid-Import noetig
+_RUN_START_MONO: float = _p11_time.monotonic()
+_RUN_LOG_DIR_BASE: str = os.getenv(
+    "DW_DIAGNOSTICS_DIR",
+    os.path.expanduser("~/.local/share/dragonwhisperer/runs"),
+)
+_RUN_COUNTERS: dict[str, int] = {}
+_RUN_COUNTERS_LOCK = threading.Lock()
+_RUN_LOG_DIR_CACHE: str | None = None
+# END P11-P0a-A
 
 if DEBUG_LEVEL >= 3:
     print("Handler:", logger.handlers)
@@ -620,7 +633,6 @@ if DEBUG_LEVEL >= 2 and not QUIET_MODE:
     except Exception as exc:
         logger.warning("File logging could not be enabled: %s", exc)
 
-# PATCH ERRAGG: Error-Aggregator fuer Session-Summary
 class _ErrorAggregator(logging.Handler):
     """PATCH ERRAGG: Sammelt WARNING/ERROR-Meldungen."""
     def __init__(self):
@@ -790,6 +802,9 @@ def _normalize_str(value: str) -> str:
 
 
 WHISPER_MODELS_BASE: set[str] = {
+    # ── Offizielle OpenAI-Whisper-Modelle ──
+    # large-v3 und large-v3-turbo sind weiterhin die neuesten offenen
+    # Gewichte (Stand November 2026). Ein Whisper V4 existiert nicht.
     "tiny.en",
     "tiny",
     "base.en",
@@ -804,19 +819,147 @@ WHISPER_MODELS_BASE: set[str] = {
     "large",
     "large-v3-turbo",
     "turbo",
+
+    # ── Distil-Whisper (nur Englisch) ──
+    # distil-large-v3.5 ist die neueste Version und wird von faster-whisper
+    # als „fastest English“ empfohlen (ca. 6,3× schneller als large-v3,
+    # WER ~7,08 %). distil-large-v3 bleibt für Rückwärtskompatibilität.
+    "distil-large-v3.5",
     "distil-large-v3",
     "distil-medium.en",
     "distil-small.en",
+
+    # ── Community-Fine-Tunes (HuggingFace, CT2/faster-whisper) ──
+    # Sprachen, in denen large-v3-turbo schwach ist. Werden nur bei
+    # explizitem --model geladen, nie als automatischer Fallback.
+    # Download-Größe: 1–3 GB pro Modell (erst beim ersten Laden).
+    "ivrit-ai/whisper-large-v3-turbo-ct2",          # Hebräisch
+    "kotoba-tech/kotoba-whisper-v1.0-faster",       # Japanisch
+    "Sunbird/faster-whisper-51-african-languages",  # 51 afrikanische Sprachen
+    "reality-interface/whisper-large-v3-turbo-german-faster-whisper",  # Deutsch
+    "Dragneel/whisper-medium-nepali-ct2",           # Nepali
+    "bayartsogt/whisper-large-v2-mn-13",            # Mongolisch
+    "Flurin17/whisper-large-v3-turbo-swiss-german",  # Schweizerdeutsch (2026)
+    "JoaoZaokk/whisper-large-v3-turbo-hr-parla",    # Kroatisch (2026)
+    "proxectonos/whisper-large-v3-turbo-gl-v1.0",   # Galicisch (2026)
+    "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8",  # Arabische Dialekte (2026)
 }
 
 MODEL_ALIASES: dict[str, str] = {
+    # ── Offizielle Modell-Aliase ──
     "large-v3-turbo": "large-v3-turbo",
     "turbo": "large-v3-turbo",
     "large": "large-v3",
-    "distil": "distil-large-v3",
+
+    # ── Distil-Whisper-Aliase ──
+    # „distil“ zeigt jetzt auf die neuere v3.5-Version.
+    "distil": "distil-large-v3.5",
+    "distil-v3.5": "distil-large-v3.5",
+
+    # ── Sprachspezifische Aliase für Fine-Tunes ──
+    # Nutzung: dw.py --model hebrew  /  --model japanese  /  …
+    "hebrew": "ivrit-ai/whisper-large-v3-turbo-ct2",
+    "japanese": "kotoba-tech/kotoba-whisper-v1.0-faster",
+    "african": "Sunbird/faster-whisper-51-african-languages",
+    "german": "reality-interface/whisper-large-v3-turbo-german-faster-whisper",
+    "nepali": "Dragneel/whisper-medium-nepali-ct2",
+    "mongolian": "bayartsogt/whisper-large-v2-mn-13",
+    "swiss-german": "Flurin17/whisper-large-v3-turbo-swiss-german",
+    "croatian": "JoaoZaokk/whisper-large-v3-turbo-hr-parla",
+    "galician": "proxectonos/whisper-large-v3-turbo-gl-v1.0",
+    "arabic": "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8",
 }
 
+
+# ▼ NEU — Lesbare Display-Namen für die GUI-Combobox
+MODEL_DISPLAY_NAMES: dict[str, str] = {
+    # ⭐ Empfohlen
+    "large-v3-turbo": "large-v3-turbo ⭐ Standard",
+    # 🎯 Höchste Genauigkeit
+    "large-v3": "large-v3 — genauer, langsamer",
+    "large-v2": "large-v2 — ältere Genauigkeit",
+    "large-v1": "large-v1 — veraltet",
+    # ⚖️ Ausgewogen
+    "medium": "medium — ausgewogen",
+    "small": "small — flott",
+    # ⚡ Kompakt
+    "base": "base — minimal",
+    "tiny": "tiny — nur für Tests",
+    # 🇬🇧 Nur Englisch
+    "distil-large-v3.5": "distil-large-v3.5 — 6× schneller",
+    "distil-large-v3": "distil-large-v3 — schnell",
+    "small.en": "small.en — Englisch, klein",
+    "base.en": "base.en — Englisch, minimal",
+    "tiny.en": "tiny.en — Englisch, nur Tests",
+    # 🌐 Spezial-Sprachen
+    "ivrit-ai/whisper-large-v3-turbo-ct2": "🇮🇱 Hebräisch",
+    "kotoba-tech/kotoba-whisper-v1.0-faster": "🇯🇵 Japanisch",
+    "reality-interface/whisper-large-v3-turbo-german-faster-whisper": "🇩🇪 Deutsch (3× genauer)",
+    "Flurin17/whisper-large-v3-turbo-swiss-german": "🇨🇭 Schweizerdeutsch",
+    "JoaoZaokk/whisper-large-v3-turbo-hr-parla": "🇭🇷 Kroatisch",
+    "proxectonos/whisper-large-v3-turbo-gl-v1.0": "🇪🇸 Galicisch",
+    "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8": "🇸🇦 Arabisch (Dialekte)",
+    "Sunbird/faster-whisper-51-african-languages": "🌍 Afrika (51 Sprachen)",
+    "Dragneel/whisper-medium-nepali-ct2": "🇳🇵 Nepali",
+    "bayartsogt/whisper-large-v2-mn-13": "🇲🇳 Mongolisch",
+}
+
+# ▼ NEU — Gruppierte Anzeige-Reihenfolge (Aliase wie "large", "turbo"
+# werden bewusst ausgeblendet — sie sind nur für CLI-Rückwärtskompatibilität)
+MODEL_GROUPS: list[tuple[str, list[str]]] = [
+    ("⭐ EMPFOHLEN — Standard, funktioniert immer", [
+        "large-v3-turbo",
+    ]),
+    ("🎯 HÖCHSTE GENAUIGKEIT — langsamer, präziser", [
+        "large-v3", "large-v2", "large-v1",
+    ]),
+    ("⚖️ AUSGEWOGEN — Kompromiss aus Genauigkeit und Tempo", [
+        "medium", "small",
+    ]),
+    ("⚡ KOMPAKT — wenig VRAM/CPU", [
+        "base", "tiny",
+    ]),
+    ("🇬🇧 NUR ENGLISCH — schnell und präzise", [
+        "distil-large-v3.5", "distil-large-v3",
+        "small.en", "base.en", "tiny.en",
+    ]),
+    ("🌐 SPEZIAL-SPRACHEN — Fine-Tunes", [
+        "ivrit-ai/whisper-large-v3-turbo-ct2",
+        "kotoba-tech/kotoba-whisper-v1.0-faster",
+        "reality-interface/whisper-large-v3-turbo-german-faster-whisper",
+        "Flurin17/whisper-large-v3-turbo-swiss-german",
+        "JoaoZaokk/whisper-large-v3-turbo-hr-parla",
+        "proxectonos/whisper-large-v3-turbo-gl-v1.0",
+        "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8",
+        "Sunbird/faster-whisper-51-african-languages",
+        "Dragneel/whisper-medium-nepali-ct2",
+        "bayartsogt/whisper-large-v2-mn-13",
+    ]),
+]
+
+
+def get_model_display_entries() -> tuple[list[str], dict[str, str]]:
+    """Liefert (combobox_values, display_to_id_map).
+
+    Group-Trenner werden als Werte eingefügt, aber im Reverse-Map auf ""
+    gemappt (dann als "kein Modell" erkannt). Aliase wie "large" werden
+    nicht angezeigt — nur in MODEL_ALIASES für CLI-Validierung.
+    """
+    values: list[str] = []
+    reverse: dict[str, str] = {}
+    for _group_title, _models in MODEL_GROUPS:
+        values.append(_group_title)
+        reverse[_group_title] = ""  # Sentinel: keine Auswahl
+        for _m in _models:
+            _display = MODEL_DISPLAY_NAMES.get(_m, _m)
+            values.append(_display)
+            reverse[_display] = _m
+    return values, reverse
+
 DEFAULT_FALLBACK_CHAIN: list[str] = [
+    # Bewusst rein größenbasiert. Fine-Tunes sind sprachspezifisch und
+    # 1–3 GB groß – sie gehören nicht in den automatischen Fallback.
+    # Der Nutzer wählt sie explizit per --model oder Alias.
     "large-v3-turbo",
     "large-v3",
     "medium",
@@ -994,6 +1137,13 @@ def get_valid_model(
     if canonical in valid_models:
         return canonical
 
+    # Case-insensitiver Fallback — HF-Repos oft Original-Case,
+    # valid_models aber lowercase. Bei Treffer: Original-Case zurückgeben.
+    _canonical_lower = canonical.lower()
+    for _vm in valid_models:
+        if _vm.lower() == _canonical_lower:
+            return _vm
+
     logger.warning(
         f"⚠️ Unbekanntes Modell '{model_name}' (normalisiert: '{normalized}') – verwende Fallback",
     )
@@ -1041,6 +1191,29 @@ def get_model_manager() -> ModelManager:
 _ALLOWED_KEYS_CACHE: dict[int, set[str]] = {}
 _CACHE_LOCK = threading.RLock()
 _CACHE_MAXSIZE = 1000
+
+# PATCH 34: Warn-Deduplizierung (Erste Occurrence -> WARNING, weitere -> DEBUG)
+_WARN_ONCE: dict[str, bool] = {}
+
+
+def _warn_once(key: str, msg: str, *args: Any, extra: dict | None = None) -> None:
+    """Loggt eine Warnung nur beim ersten Auftreten pro Key.
+
+    Erste Occurrence -> WARNING, weitere -> DEBUG. Der Text bleibt identisch,
+    damit die Log-Analyse bei --debug 3 weiterhin alle Vorkommen sieht.
+    """
+    if _WARN_ONCE.get(key):
+        if args:
+            logger.debug(msg, *args, extra=extra)
+        else:
+            logger.debug(msg, extra=extra)
+    else:
+        _WARN_ONCE[key] = True
+        if args:
+            logger.warning(msg, *args, extra=extra)
+        else:
+            logger.warning(msg, extra=extra)
+# END PATCH 34
 
 
 def _get_allowed_keys_for_func(func: Any) -> set[str]:
@@ -2168,10 +2341,6 @@ def safe_shutdown_executor(
 
         if queue_size_after > 0:
             if cancel_futures:
-                # S17-B1: cancel_futures=True bedeutet: verbleibende Tasks
-                # werden bewusst verworfen. Der Queue-Rest ist ein Race mit
-                # dem Worker-Poll (Worker holt Item nach shutdown()), kein
-                # echter Verlust. Info-Level statt Warning.
                 logger.info(
                     f"{context}Nach Shutdown {queue_size_after} "
                     f"Task(s) im Queue-Rest (cancel_futures=True – "
@@ -2213,14 +2382,30 @@ def _cleanup_loky_on_startup() -> None:
 
 _cleanup_loky_on_startup()
 
-logger.info(
-    "🐉 Dragon Whisperer - Platform: %s %s (Debug-Level: %d, Container: %s, GUI: %s)",
-    SYSTEM,
-    "ARM" if IS_ARM else "x86",
-    DEBUG_LEVEL,
-    "yes" if IS_CONTAINERIZED else "no",
-    "available" if GUI_AVAILABLE else "unavailable",
-)
+
+# PATCH 32a: QUIT-SUPPRESS-STARTUP-LOGS
+def _cli_quiet_requested() -> bool:
+    """Prueft sys.argv auf -q/--quiet OHNE argparse zu instanziieren.
+
+    Wird auch auf Modul-Level (Import-Zeit) benoetigt, wo ``args`` noch
+    nicht existiert. Bei Fehlern (z.B. sys.argv manipuliert) defensiv
+    ``False`` zurueckgeben, damit nichts unterdrueckt wird.
+    """
+    try:
+        return any(a in ("-q", "--quiet") for a in sys.argv[1:])
+    except Exception:
+        return False
+
+
+if not _cli_quiet_requested():
+    logger.info(
+        "🐉 Dragon Whisperer - Platform: %s %s (Debug-Level: %d, Container: %s, GUI: %s)",
+        SYSTEM,
+        "ARM" if IS_ARM else "x86",
+        DEBUG_LEVEL,
+        "yes" if IS_CONTAINERIZED else "no",
+        "available" if GUI_AVAILABLE else "unavailable",
+    )
 
 __all__ = [
     "DEBUG_COMPONENTS",
@@ -2980,7 +3165,6 @@ def log_ai(tag: str, **fields: Any) -> None:
         pass
 
 
-# ── S17: Extended-Debug-Gates (Default aus, doppelt gated mit DW_AI_LOG) ──
 _DEBUG_LEVELS_ENABLED = os.getenv("DW_DEBUG_LEVELS", "0") == "1"
 _DEBUG_CHUNKS_ENABLED = os.getenv("DW_DEBUG_CHUNKS", "0") == "1"
 _DEBUG_GUI_ENABLED    = os.getenv("DW_DEBUG_GUI", "0") == "1"
@@ -3008,10 +3192,219 @@ def log_dbg(category: str, **fields: Any) -> None:
         pass
 
 
-# ── S17-B8: Registry für URLs, die dauerhaft nicht verfügbar sind. ──
-# Verhindert, dass alle Retry-Layer (mode-loop, attempt-loop,
-# format-loop) dieselbe tote URL mehrfach durchlaufen.
-# LRU-artig: max 200 Einträge, älteste werden verworfen.
+# ── P11-P0a-B: Run-Log-Dir, Event-Log, Counter, Summary ─────────────────────
+def _run_log_dir() -> str:
+    """Run-Diagnose-Verzeichnis; lazy erstellt. Crasht nie."""
+    global _RUN_LOG_DIR_CACHE
+    if _RUN_LOG_DIR_CACHE is not None:
+        return _RUN_LOG_DIR_CACHE
+    try:
+        ts = _p11_time.strftime("%Y%m%d-%H%M%S")
+        path = os.path.join(_RUN_LOG_DIR_BASE, f"{ts}-{_RUN_ID}")
+        os.makedirs(path, exist_ok=True)
+        _RUN_LOG_DIR_CACHE = path
+        return path
+    except Exception:
+        try:
+            fb = os.path.join("/tmp", f"dragon_run_{_RUN_ID}")
+            os.makedirs(fb, exist_ok=True)
+            _RUN_LOG_DIR_CACHE = fb
+            return fb
+        except Exception:
+            _RUN_LOG_DIR_CACHE = "/tmp"
+            return "/tmp"
+
+
+def _run_counter_inc(key: str, n: int = 1) -> None:
+    """Thread-sicherer Counter. Crasht nie."""
+    try:
+        with _RUN_COUNTERS_LOCK:
+            _RUN_COUNTERS[key] = _RUN_COUNTERS.get(key, 0) + n
+    except Exception:
+        pass
+
+
+def _run_log_event(event: str, **fields: Any) -> None:
+    """Schreibt strukturiertes Event nach events.jsonl UND spiegelt zu log_ai.
+    Crasht nie. JSONL immer an, stderr-Spiegel via DW_AI_LOG=1.
+    """
+    try:
+        import json as _json
+        entry: dict = {
+            "ts": _p11_time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "mono": round(_p11_time.monotonic() - _RUN_START_MONO, 3),
+            "rid": _RUN_ID,
+            "event": event,
+        }
+        if fields:
+            entry["fields"] = fields
+        line = _json.dumps(entry, ensure_ascii=False, default=str, separators=(",", ":"))
+        with open(os.path.join(_run_log_dir(), "events.jsonl"), "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+    try:
+        _ai_fields = dict(fields)
+        _ai_fields["rid"] = _RUN_ID
+        log_ai(f"RUN-{event}", **_ai_fields)
+    except Exception:
+        pass
+
+
+def _run_summary() -> dict:
+    """Sammelt Endbilanz: rid, elapsed, counters, ERRAGG-Summary, log_dir."""
+    s: dict = {"rid": _RUN_ID, "elapsed_s": 0.0, "counters": {},
+               "warnings": 0, "errors": 0, "criticals": 0, "log_dir": None}
+    try:
+        s["elapsed_s"] = round(_p11_time.monotonic() - _RUN_START_MONO, 2)
+    except Exception:
+        pass
+    try:
+        with _RUN_COUNTERS_LOCK:
+            s["counters"] = dict(_RUN_COUNTERS)
+    except Exception:
+        pass
+    try:
+        if _ERRAGG is not None:
+            err = _ERRAGG.summary(top_n=10)
+            s["warnings"] = err.get("total_warnings", 0)
+            s["errors"] = err.get("total_errors", 0)
+            s["criticals"] = err.get("total_criticals", 0)
+            s["error_top"] = err.get("top", [])
+    except Exception:
+        pass
+    try:
+        s["log_dir"] = _run_log_dir()
+    except Exception:
+        pass
+    return s
+
+
+def _run_summary_print() -> None:
+    """Menschenlesbare Endbilanz auf stderr. Gated via DEBUG_LEVEL >= 1."""
+    try:
+        if int(globals().get("DEBUG_LEVEL", 0) or 0) < 1:
+            return
+        s = _run_summary()
+        lines = [
+            f"[RUN-SUMMARY] rid={s['rid']} elapsed={s['elapsed_s']}s",
+            f"  counters: {s['counters']}",
+            f"  warn={s['warnings']} err={s['errors']} crit={s['criticals']}",
+        ]
+        if s.get("error_top"):
+            lines.append(f"  top-errors: {s['error_top'][:3]}")
+        lines.append(f"  events: {s.get('log_dir')}/events.jsonl")
+        sys.stderr.write("\n".join(lines) + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+# END P11-P0a-B
+
+# ── P11-P0d-A: Finalizer (idempotent, crasht nie) ─────────────────────
+def _p11_finalize_run(cause: str = "unknown", exc_info_tuple=None) -> None:
+    """Schreibt session.end (idempotent). Crasht nie."""
+    try:
+        if getattr(_p11_finalize_run, "_done", False):
+            return
+        _p11_finalize_run._done = True  # type: ignore[attr-defined]
+    except Exception:
+        pass
+    try:
+        _run_log_event("session.end", cause=cause, **_run_summary())
+    except Exception:
+        pass
+    if exc_info_tuple is not None:
+        try:
+            t, v, tb = exc_info_tuple
+            import traceback as _tb_p11
+            bundle = os.path.join(_run_log_dir(), "exception.log")
+            with open(bundle, "w", encoding="utf-8") as f:
+                f.write(f"[P11-P0d] cause={cause}\n")
+                _tb_p11.print_exception(t, v, tb, file=f)
+            _run_log_event(
+                "session.crashed",
+                cause=cause,
+                exc_type=getattr(t, "__name__", str(t)),
+                exc_msg=str(v)[:300],
+                bundle=bundle,
+            )
+        except Exception:
+            pass
+# END P11-P0d-A
+
+# ── P11-P0d-D: os._exit-Hook (fängt ALLE exit-Pfade) ──────────────
+# Begründung: 10+ os._exit(0)-Stellen in dw.py. Manche laufen NICHT
+# über _direct_shutdown (z.B. stop_processing(force=True) -> Force-Shutdown).
+# Statt jede Stelle einzeln zu patchen: os._exit wrappen. _p11_finalize_run
+# ist idempotent (._done-Flag), doppelte Calls sind No-Op.
+_P11_OS_EXIT_ORIG = getattr(os, "_exit", None)
+
+
+def _p11_patched_os_exit(code: int = 0) -> None:
+    """os._exit-Ersatz: session.end + Terminal-Restore, dann echter exit."""
+    try:
+        _p11_finalize_run(cause="os_exit")
+    except Exception:
+        pass
+    # P11-P0d-G: Terminal-Restore via termios (kein subprocess)
+    # Vorher: subprocess.run(["stty","sane"]) — hat nicht zuverlaessig
+    # gegriffen. Jetzt: direkter tcsetattr, plus Newline-Flush, damit
+    # Bash's readline sauber neu startet und den Prompt zeigt.
+    if sys.platform != "win32":
+        try:
+            import signal as _sig_p11g
+            _sig_p11g.signal(_sig_p11g.SIGTTOU, _sig_p11g.SIG_IGN)
+        except Exception:
+            pass
+        try:
+            import termios as _p11g_t
+            import sys as _p11g_s
+            _p11g_t.tcsetattr(
+                _p11g_s.stdin.fileno(),
+                _p11g_t.TCSANOW,
+                [
+                    _p11g_t.ICRNL | _p11g_t.IXON,
+                    _p11g_t.OPOST | _p11g_t.ONLCR,
+                    _p11g_t.CS8 | _p11g_t.CREAD | _p11g_t.B38400,
+                    _p11g_t.ISIG | _p11g_t.ICANON
+                    | _p11g_t.ECHO | _p11g_t.ECHOE | _p11g_t.ECHOK,
+                    0,
+                    0,
+                ],
+            )
+        except Exception:
+            # Fallback: stty sane (wie vorher)
+            try:
+                import subprocess as _sp_p11g
+                _sp_p11g.run(
+                    ["stty", "sane"],
+                    stdin=sys.stdin,
+                    capture_output=True, timeout=2, check=False,
+                )
+            except Exception:
+                pass
+        # Newline + Flush: Bash's readline zeigt Prompt erst nach 
+
+        try:
+            import sys as _p11g_s2
+            _p11g_s2.stdout.write("\n")
+            _p11g_s2.stdout.flush()
+            _p11g_s2.stderr.write("\n")
+            _p11g_s2.stderr.flush()
+        except Exception:
+            pass
+    # END P11-P0d-G
+    if _P11_OS_EXIT_ORIG is not None:
+        _P11_OS_EXIT_ORIG(code)
+    else:
+        raise SystemExit(code)
+
+
+if _P11_OS_EXIT_ORIG is not None and not globals().get("_TESTING", False):
+    os._exit = _p11_patched_os_exit
+# END P11-P0d-D
+
+
 _PERMANENT_FAIL_URLS: set[str] = set()
 _PERMANENT_FAIL_LOCK = threading.Lock()
 _PERMANENT_FAIL_MAX = 200
@@ -3026,7 +3419,6 @@ def _mark_permanent_fail(url: str) -> None:
     try:
         with _PERMANENT_FAIL_LOCK:
             if len(_PERMANENT_FAIL_URLS) >= _PERMANENT_FAIL_MAX:
-                # Ältestes beliebiges Element verwerfen (Set.pop)
                 with contextlib.suppress(KeyError):
                     _PERMANENT_FAIL_URLS.pop()
             _PERMANENT_FAIL_URLS.add(url)
@@ -3693,11 +4085,9 @@ class EventBus:
         else:
             for cb in all_callbacks:
                 if is_main_thread and self._scheduler is not None:
-                    # PATCH TB1: root.after(delay, callback) - Argumente waren vertauscht
                     try:
                         self._scheduler(0, lambda _cb=cb: _invoke(_cb))
                     except TypeError:
-                        # Fallback: alter (falscher) Aufruf, falls Scheduler anders signiert
                         logger.debug(
                             "TB1: Scheduler-Signatur unerwartet, nutze Fallback"
                         )
@@ -3911,6 +4301,23 @@ class PeriodicTaskMixin:
     def join(self, timeout: float = 2.0) -> bool:
         """Alias für wait_for_stop (Kompatibilität)."""
         return self.wait_for_stop(timeout)
+
+
+def _safe_winfo_exists(widget) -> bool:
+    """PATCH 33c: SAFE-WINFO-EXISTS
+
+    Wrapper um ``widget.winfo_exists()``, der ``TclError`` abfaengt.
+    Notwendig, wenn ein Hintergrund-Thread nach ``tearDown()`` noch
+    ``close()`` auf einem Dialog aufruft, dessen Tk-Root bereits
+    zerstoert wurde. Ohne diesen Guard killt ``TclError`` den
+    aufrufenden Thread, und der Test haengt bis zum Timeout.
+    """
+    if widget is None:
+        return False
+    try:
+        return bool(widget.winfo_exists())
+    except Exception:
+        return False
 
 
 class BaseDialog:
@@ -4365,7 +4772,7 @@ class BaseDialog:
 
     def _center_dialog(self) -> None:
         """Zentriert den Dialog relativ zum Parent (oder Bildschirm)."""
-        if not self.dialog or not self.dialog.winfo_exists():
+        if not _safe_winfo_exists(self.dialog):
             return
 
         try:
@@ -5852,6 +6259,7 @@ class ConfigDefaults:
         "hi": {"threshold": 0.32, "min_speech_ms": 280, "min_silence_ms": 110},
         "tr": {"threshold": 0.32, "min_speech_ms": 260, "min_silence_ms": 95},
         "fa": {"threshold": 0.33, "min_speech_ms": 270, "min_silence_ms": 100},
+        "tl": {"threshold": 0.3, "min_speech_ms": 300, "min_silence_ms": 100},
     }
     """Sprachspezifische VAD‑Parameter (überschreiben die globalen Werte für bestimmte Sprachen)."""
 
@@ -6124,6 +6532,7 @@ class ConfigDefaults:
     """Zielgröße der Text‑Queue nach einer Bereinigung."""
 
     WHISPER_MODELS: ClassVar[list[str]] = [
+        # ── Offizielle OpenAI-Modelle ──
         "tiny",
         "tiny.en",
         "base",
@@ -6131,11 +6540,29 @@ class ConfigDefaults:
         "small",
         "small.en",
         "medium",
+        "medium.en",
+        "large",
+        "large-v1",
         "large-v2",
         "large-v3",
         "large-v3-turbo",
         "turbo",
+        # ── Distil-Whisper (nur Englisch) ──
+        "distil-large-v3.5",
         "distil-large-v3",
+        "distil-medium.en",
+        "distil-small.en",
+        # ── Community-Fine-Tunes (HuggingFace, CT2) ──
+        "ivrit-ai/whisper-large-v3-turbo-ct2",
+        "kotoba-tech/kotoba-whisper-v1.0-faster",
+        "Sunbird/faster-whisper-51-african-languages",
+        "reality-interface/whisper-large-v3-turbo-german-faster-whisper",
+        "Dragneel/whisper-medium-nepali-ct2",
+        "bayartsogt/whisper-large-v2-mn-13",
+        "Flurin17/whisper-large-v3-turbo-swiss-german",
+        "JoaoZaokk/whisper-large-v3-turbo-hr-parla",
+        "proxectonos/whisper-large-v3-turbo-gl-v1.0",
+        "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8",
     ]
     """Liste aller von Whisper unterstützten Modelle (für ComboBox und Validierung)."""
 
@@ -9807,8 +10234,16 @@ class PlatformUtils:
         return result
 
     @classmethod
-    def setup_platform_environment(cls) -> None:
-        """Richtet plattformspezifische Umgebungsvariablen und Konsolen ein."""
+    def setup_platform_environment(cls, quiet: "bool | None" = None) -> None:
+        """Richtet plattformspezifische Umgebungsvariablen und Konsolen ein.
+
+        PATCH 32a: QUIT-SUPPRESS-STARTUP-LOGS
+        ``quiet=None`` (Default) prueft ``sys.argv`` via
+        ``_cli_quiet_requested()``. ``quiet=True`` unterdrueckt die
+        INFO-Startup-Zeilen; ``quiet=False`` erzwingt sie.
+        """
+        if quiet is None:
+            quiet = _cli_quiet_requested()
         with cls._environment_setup_lock:
             if cls._environment_setup_done:
                 cls.logger.debug(
@@ -9817,7 +10252,13 @@ class PlatformUtils:
                 )
                 return
 
-            cls.logger.info("🔧 Setting up platform environment...")
+            if quiet:
+                cls.logger.debug(
+                    "Setting up platform environment (quiet)",
+                    extra={"component": cls._DEBUG_COMPONENT},
+                )
+            else:
+                cls.logger.info("🔧 Setting up platform environment...")
             cls.logger.debug(
                 "Starting environment setup",
                 extra={"component": cls._DEBUG_COMPONENT},
@@ -9844,7 +10285,7 @@ class PlatformUtils:
                     "Linux: no extra setup needed",
                     extra={"component": cls._DEBUG_COMPONENT},
                 )
-                if cls.is_containerized():
+                if cls.is_containerized() and not quiet:
                     cls.logger.info(
                         f"🐳 Running in container: {cls.get_container_type()}",
                     )
@@ -9856,7 +10297,13 @@ class PlatformUtils:
             os.environ["PYTHONUTF8"] = "1"
 
             cls._environment_setup_done = True
-            cls.logger.info("✅ Platform environment setup complete")
+            if quiet:
+                cls.logger.debug(
+                    "Platform environment setup complete (quiet)",
+                    extra={"component": cls._DEBUG_COMPONENT},
+                )
+            else:
+                cls.logger.info("✅ Platform environment setup complete")
             cls.logger.debug(
                 "Environment setup finished",
                 extra={"component": cls._DEBUG_COMPONENT},
@@ -10135,6 +10582,18 @@ class PlatformUtils:
             logger.debug(f"[{component}] Terminal settings already saved – skipping")
             return
 
+        # P11-P0d-H: stty is useless when stdin is not a TTY.
+        # A piped stdin (`python3 << EOF`, test harness, cron) has no
+        # controlling terminal — `stty -g` returns EIO/EINVAL and pollutes
+        # the log with a spurious WARNING. Skip save in that case.
+        if not sys.stdin.isatty():
+            logger.debug(
+                f"[{component}] stdin is not a TTY – skipping terminal settings save",
+            )
+            cls._terminal_settings_saved = True
+            # END P11-P0d-H
+            return
+
         if not shutil.which("stty"):
             logger.warning(
                 f"[{component}] stty not found in PATH – cannot save terminal settings",
@@ -10335,12 +10794,6 @@ class PlatformUtils:
             saved_settings = getattr(cls, "_original_stty_settings", None)
 
             if saved_settings is not None:
-                # S17-B7: SIGTTOU-sicherer stty-Restore.
-                # In Hintergrund-Prozessgruppen kann SIGTTOU den stty-
-                # Subprozess stoppen → subprocess.run läuft in den 3s-Timeout.
-                # SIG_IGN wird über exec() an stty vererbt; damit läuft es
-                # durch, ohne zu stoppen. Windows hat kein SIGTTOU → Guard
-                # macht den Patch auf Win32 zu einem No-op.
                 _old_sigttou = None
                 if hasattr(py_signal, "SIGTTOU") and sys.platform != "win32":
                     with contextlib.suppress(Exception):
@@ -15152,7 +15605,8 @@ class OptimizedThreadPoolExecutor:
 
     def _shutdown_finalizer(self) -> None:
         """Finalizer für garantierte Ressourcenfreigabe."""
-        if not self._shutdown_done:
+        # [FIX-v49] getattr-Absicherung (3 Stellen: finalizer/atexit/__del__)
+        if not getattr(self, "_shutdown_done", True):
             try:
                 self.shutdown(wait=False, cancel_futures=True, force=True)
             except Exception as e:
@@ -15161,7 +15615,8 @@ class OptimizedThreadPoolExecutor:
 
     def _atexit_cleanup(self) -> None:
         """Atexit-Handler für globales Cleanup – mit Logger-Sicherheit."""
-        if not self._shutdown_done:
+        # [FIX-v49] getattr-Absicherung (3 Stellen: finalizer/atexit/__del__)
+        if not getattr(self, "_shutdown_done", True):
             try:
                 self.shutdown(wait=False, cancel_futures=True, force=True)
             except Exception as e:
@@ -15645,7 +16100,8 @@ class OptimizedThreadPoolExecutor:
         return False
 
     def __del__(self) -> None:
-        if not self._shutdown_done:
+        # [FIX-v48] getattr-Absicherung – _shutdown_done kann fehlen (z.B. wenn __init__ abbrach)
+        if not getattr(self, "_shutdown_done", True):
             try:
                 self.shutdown(wait=False, cancel_futures=True, force=True)
             except Exception as e:
@@ -19927,15 +20383,10 @@ class BaseCachedTranslationEngine(BaseTranslationEngine, ErrorHandlingMixin):
     )
 
     _GOOGLE_LANG_MAP: ClassVar[dict[str, str]] = {
-        # PATCH TR1a: Whisper-Codes -> Google-kompatibel
-        # Whisper klassifiziert Outro/Ambient-Chunks gelegentlich als
-        # nn (Nynorsk) oder nb (Bokmaal). Google kennt diese Codes
-        # nicht und antwortet mit HTTP 400 - das loeste einen
-        # Task-Backlog mit Dispatcher-Death aus.
         "nn": "no",      # Nynorsk -> Norwegisch
         "nb": "no",      # Bokmaal -> Norwegisch
-        "jw": "jv",      # Javanisch (Whisper jw, Google jv)
-        "yue": "zh-tw",  # Kantonesisch -> Trad. Chinesisch
+        "jw": "jv", 
+        "yue": "zh-tw", 
         "zh": "zh-CN",
         "zh-cn": "zh-CN",
         "zh-tw": "zh-TW",
@@ -20079,8 +20530,6 @@ class BaseCachedTranslationEngine(BaseTranslationEngine, ErrorHandlingMixin):
             return False
 
         if translated.lower() == original.lower():
-            # Kurze Strings (Eigennamen, Zahlen, "OK") dürfen identisch sein.
-            # Lange identische Strings sind ein Silent-Fallback-Signal.
             if len(original.strip()) >= 4:
                 logger.debug(
                     "[TRANSLATE] ❌ _is_valid_translation: identisch "
@@ -20452,20 +20901,12 @@ class GoogleTranslationEngine(BaseCachedTranslationEngine):
         "please try again later",
     )
 
-    # === PATCH F17: circuit breaker tuning ===
-    # Vorher: threshold=1, cooldown=1800s (30 Minuten). Eine einzige
-    # Netzwerkstoerung sperrte Google fuer 30 Minuten. Neue Werte:
-    #   threshold=3    -> erst nach 3 Fehlern in Folge oeffnen
-    #   cooldown=120s  -> 2 Minuten Recovery statt 30
     _GOOGLE_CIRCUIT_THRESHOLD = 3
     _GOOGLE_CIRCUIT_COOLDOWN_S = 120.0
-    # === END PATCH F17 ===
-    # # === PATCH J: google rate constants fixed ===
-    _GOOGLE_RATE_START = 1.5   # war 0.3 (zu niedrig)
-    _GOOGLE_RATE_MAX = 3.0     # war 0.5 (Google kann viel mehr)
-    _GOOGLE_RATE_MIN = 0.5     # OK, jetzt < START
-    _GOOGLE_RATE_CAPACITY = 4.0  # war 2.0
-    # === END PATCH J ===
+    _GOOGLE_RATE_START = 1.5  
+    _GOOGLE_RATE_MAX = 3.0   
+    _GOOGLE_RATE_MIN = 0.5  
+    _GOOGLE_RATE_CAPACITY = 4.0 
 
     _HEALTH_FAIL_THRESHOLD: ClassVar[int] = 2
     _HEALTH_SKIP_AFTER_SUCCESS_S: ClassVar[float] = 120.0
@@ -21953,7 +22394,6 @@ class GoogleTranslationEngine(BaseCachedTranslationEngine):
             self._google_success_streak += 1
             streak_snapshot = self._google_success_streak
 
-            # === PATCH J2: Recovery-Schwelle 5 -> 2 ===
             if self._google_success_streak >= 2:
                 new_rate = min(
                     self._GOOGLE_RATE_MAX,
@@ -22112,7 +22552,6 @@ class GoogleTranslationEngine(BaseCachedTranslationEngine):
 
         if google_available:
             try:
-                # === PATCH H1: rate-limiter retry ===
                 _rl_ok = self._google_rate_limiter.consume(1.0)
                 _rl_tries = 0
                 while not _rl_ok and _rl_tries < 3:
@@ -22151,7 +22590,6 @@ class GoogleTranslationEngine(BaseCachedTranslationEngine):
                         self._metrics["rate_limited_count"] = (
                             self._metrics.get("rate_limited_count", 0) + 1
                         )
-                # === END PATCH H1 ===
             except Exception as e:
                 logger.debug("[TRANSLATE] Rate-Limiter-Check fehlgeschlagen: %s", e)
                 google_available = False
@@ -22357,6 +22795,15 @@ class GoogleTranslationEngine(BaseCachedTranslationEngine):
 
         attempt = 0
         while attempt < self._max_retries:
+            if getattr(self, "_disposed", False) or self._translator is None:
+                if debug_level >= 3:
+                    logger.debug(
+                        "[TRANSLATE] _call_deep_translator: disposed "
+                        "oder Translator=None – Abort vor Versuch %d/%d",
+                        attempt + 1,
+                        self._max_retries,
+                    )
+                return None
             if cancel_event and cancel_event.is_set():
                 if debug_level >= 3:
                     logger.debug(
@@ -22759,9 +23206,16 @@ class GoogleTranslationEngine(BaseCachedTranslationEngine):
                         attempt += 1
                         continue
 
+                    _cooldown_s = 45.0
+                    with self._lock:
+                        self._google_circuit_open_until = (
+                            time.monotonic() + _cooldown_s
+                        )
                     logger.warning(
                         "[TRANSLATE] Google Rate-Limit (429) persistent "
-                        "– breche ab (kein weiterer Retry)",
+                        "– Circuit-Breaker fuer %.0fs geoeffnet "
+                        "(kein weiterer Retry, kein deep_translator)",
+                        _cooldown_s,
                     )
                     break
 
@@ -24018,8 +24472,6 @@ class OllamaTranslationEngine(BaseCachedTranslationEngine):
                 self.timeout,
             )
 
-    # === PATCH G2a: _has_target_script helper ===
-    # Unicode-Bereiche pro Zielsprache (Basiscodes ohne Region).
     _SCRIPT_RANGES = {
         "ko": ((0xAC00, 0xD7AF), (0x1100, 0x11FF), (0x3130, 0x318F)),
         "ja": ((0x3040, 0x309F), (0x30A0, 0x30FF), (0x4E00, 0x9FFF)),
@@ -24061,10 +24513,7 @@ class OllamaTranslationEngine(BaseCachedTranslationEngine):
                     break
         if total_alpha == 0:
             return True
-        # # === PATCH G3b: threshold 0.55 ===
         return (in_script / total_alpha) >= 0.55
-        # === END PATCH G3b ===
-    # === END PATCH G2a ===
 
     def _validate_and_normalize_host(self, host: str) -> str:
         """Überprüft und normalisiert die Host-URL."""
@@ -24259,15 +24708,12 @@ class OllamaTranslationEngine(BaseCachedTranslationEngine):
                 flags=re.IGNORECASE | re.DOTALL,
             )
 
-        # # === PATCH G3c: strip inner (Note:) ===
-        # Innere (Note: ...) entfernen (nicht nur am Rand)
         translated = re.sub(
             r"\s*\(Note:[^)]*\)\s*",
             " ",
             translated,
             flags=re.IGNORECASE,
         )
-        # === END PATCH G3c ===
         trailing_patterns = [
             r"\s*\(Note:.*?\)\s*$",
             r"\s*\(Please keep in mind.*?\)\s*$",
@@ -24291,7 +24737,6 @@ class OllamaTranslationEngine(BaseCachedTranslationEngine):
         source_lang: str,
         target_lang: str,
     ) -> str:
-        # # === PATCH G1: prompt uses LLM names ===
         _llm_names = self._LLM_LANG_NAMES
         if source_lang == "auto" or not source_lang:
             source_name = _llm_names["auto"]
@@ -24304,7 +24749,6 @@ class OllamaTranslationEngine(BaseCachedTranslationEngine):
             target_lang,
             SUPPORTED_LANGUAGES.get(target_lang, target_lang),
         )
-        # === END PATCH G1 ===
         safe_text = self._sanitize_text(text)
 
         prompt = (
@@ -24711,9 +25155,6 @@ class OllamaTranslationEngine(BaseCachedTranslationEngine):
         chunks = self._split_text_into_chunks(text, self._max_single_chunk_length)
         self._log(logging.DEBUG, f"Langer Text in {len(chunks)} Chunks aufgeteilt.")
 
-        # Google-Web-Endpunkt (translate.google.com/translate_a/single)
-        # verträgt keine parallelen Requests → immer sequenziell.
-        # Ollama/Argos bleiben parallel (lokale Rechenleistung, keine Rate-Limits).
         _is_google_engine = self.__class__.__name__ == "GoogleTranslationEngine"
         if self._enable_parallel_chunks and not _is_google_engine:
             return self._translate_chunks_parallel(chunks, source_lang, target_lang)
@@ -24843,7 +25284,6 @@ class OllamaTranslationEngine(BaseCachedTranslationEngine):
                 if translated:
                     post = self._postprocess_translation(translated, "")
                     if post:
-                        # === PATCH G2b: reject wrong-language response ===
                         _tgt_lang = getattr(self, "default_target_lang", "") or ""
                         if not self._has_target_script(post, _tgt_lang):
                             self._log(
@@ -24855,13 +25295,9 @@ class OllamaTranslationEngine(BaseCachedTranslationEngine):
                             last_exception = ValueError(
                                 f"Antwort nicht in Zielsprache {_tgt_lang}"
                             )
-                            # === PATCH G3a: early break on lang mismatch ===
-                            # Retry bringt bei gleicher Strategie nichts
                             return None, last_exception
-                            # === END PATCH G3a ===
                         else:
                             return post, None
-                        # === END PATCH G2b ===
                     else:
                         last_exception = ValueError("Leere Antwort nach Bereinigung")
                         self._log(
@@ -24893,6 +25329,12 @@ class OllamaTranslationEngine(BaseCachedTranslationEngine):
         if self._requests is None:
             raise RuntimeError("Requests-Bibliothek nicht verfügbar")
 
+        # P11-P0b: Counter (jeder HTTP-Request an Ollama)
+        try:
+            _run_counter_inc("llm.calls.total")
+        except Exception:
+            pass
+
         url = f"{self.host}/api/generate"
         temperature = (
             temperature_override
@@ -24908,6 +25350,7 @@ class OllamaTranslationEngine(BaseCachedTranslationEngine):
             "options": {
                 "temperature": temperature,
                 "num_predict": self._max_response_tokens,
+                "num_ctx": 16384,  # PATCH 34e-c-v3
             },
         }
         if self.system_prompt:
@@ -25406,7 +25849,6 @@ class OllamaTranslationEngine(BaseCachedTranslationEngine):
     MAX_RESPONSE_TOKENS: int = 1024
     HEALTH_ENDPOINTS: tuple = ("/api/tags", "/api/version")
 
-    # === PATCH G0: _LLM_LANG_NAMES dict ===
     _LLM_LANG_NAMES: dict[str, str] = {
         "auto": "the source language",
         "de": "German", "en": "English", "ko": "Korean",
@@ -25430,7 +25872,6 @@ class OllamaTranslationEngine(BaseCachedTranslationEngine):
         "cy": "Welsh", "gl": "Galician", "eu": "Basque",
         "ca": "Catalan", "mt": "Maltese", "la": "Latin",
     }
-    # === END PATCH G0 ===
 
 
 class ReflectionTranslationEngine(BaseCachedTranslationEngine):
@@ -26826,7 +27267,6 @@ _HALLUCINATION_WHITELIST = frozenset(
 )
 
 
-# === PATCH W1a: language-agnostic whisper hint extractor ===
 def _extract_whisper_hint(raw_context: str, target_lang: str) -> str:
     """Extrahiert aus dem Nutzer-Kontext eine Whisper-taugliche
     Token-Liste (initial_prompt) – sprach-agnostisch.
@@ -26842,7 +27282,6 @@ def _extract_whisper_hint(raw_context: str, target_lang: str) -> str:
     if not raw_context or not isinstance(raw_context, str):
         return ""
     import re as _re_w1
-    # Schriftbereiche pro Sprache (Basiscode)
     _SCRIPT_RANGES = {
         "ko": ((0xAC00, 0xD7AF), (0x1100, 0x11FF), (0x3130, 0x318F)),
         "ja": ((0x3040, 0x309F), (0x30A0, 0x30FF), (0x4E00, 0x9FFF)),
@@ -26857,14 +27296,11 @@ def _extract_whisper_hint(raw_context: str, target_lang: str) -> str:
         "hi": ((0x0900, 0x097F),),
         "el": ((0x0370, 0x03FF),),
     }
-    # Latin-Sprachen: hier ist Schrift-Erkennung unzuverlaessig,
-    # wir nutzen stattdessen Stop-Wort-Filter.
     _LATIN_LANGS = frozenset({
         "de", "en", "fr", "es", "it", "pt", "nl", "sv", "da",
         "no", "fi", "pl", "cs", "sk", "hu", "ro", "hr", "sl",
         "tr", "id", "ms", "vi", "tl", "ca", "gl", "eu",
     })
-    # Sehr kurze Stop-Wort-Liste (dt/en/fr) fuer Latin-Filter
     _STOP = frozenset({
         "ein", "eine", "einer", "eines", "einem", "einen",
         "der", "die", "das", "den", "dem", "des",
@@ -26894,20 +27330,16 @@ def _extract_whisper_hint(raw_context: str, target_lang: str) -> str:
             return False
         if not all(c.isalpha() or c in "-'." for c in _tok):
             return False
-        # Kein Umlaut-only, kein Wort < 3 Zeichen
         return len(_tok) >= 3
 
     _clean = raw_context.strip()
-    # 1. Erklaerungen abschneiden (nach =, :, -)
     _clean = _re_w1.sub(r"\s*[=:].*", "", _clean)
     _clean = _re_w1.sub(r"\s+-\s+.*", "", _clean)
-    # 2. In Tokens aufteilen
     _tokens = []
     for _raw in _re_w1.split(r"[,;\n]+", _clean):
         _t = _raw.strip()
         if not _t:
             continue
-        # Einzelne Woerter innerhalb (falls "A B C" mit Leerzeichen)
         for _w in _t.split():
             _w = _w.strip()
             if not _w:
@@ -26923,7 +27355,6 @@ def _extract_whisper_hint(raw_context: str, target_lang: str) -> str:
                     _tokens.append(_w)
     if not _tokens:
         return ""
-    # Dedupe unter Beibehaltung der Reihenfolge
     _seen = set()
     _uniq = []
     for _t in _tokens:
@@ -27111,9 +27542,6 @@ class TranscriptionEngine:
                 settings = AdvancedSettings()
         self.settings = settings
         self.config = self.settings.config
-
-        # Session 6 (Bug I): Debug-Level auf Instanz setzen, damit
-        # getattr(self, "debug_level", 0) den globalen Wert liefert.
         self.debug_level = int(globals().get("DEBUG_LEVEL", 0))
 
         self.model: Any = None
@@ -27227,14 +27655,11 @@ class TranscriptionEngine:
                 "advanced settings to suppress this warning.",
             )
 
-        # === PATCH F15c: warn when setting=False but GPU available ===
-        # F15c: Warnung wenn Setting False, aber GPU offensichtlich verfuegbar
         if (
             not self.settings.gpu_acceleration
             and self.device == "cpu"
         ):
             try:
-                # PATCH RUFF-FIX: torch lokal importieren (F821)
                 import torch as _t_f15c
                 if _t_f15c.cuda.is_available():
                     _f15c_free = self._get_free_gpu_memory(device="cuda")
@@ -27247,7 +27672,6 @@ class TranscriptionEngine:
                         )
             except Exception:
                 pass
-        # === END PATCH F15c ===
 
         self.event_bus = event_bus
         if self.event_bus is None and DEBUG_LEVEL >= 2:
@@ -28177,8 +28601,6 @@ class TranscriptionEngine:
                 avg_confidence,
             )
             if hallucination_risk:
-                # S17-A2b: zu info degradiert (Filter greift sowieso,
-                # Diagnose-Info; Zähler _hallucination_counter läuft weiter).
                 logger.info(
                     f"[TRANSCRIBE] ℹ️ Halluzinations-Filter: "
                     f"Segmente={len(segments)}, Konfidenz={avg_confidence:.2f}, "
@@ -28220,8 +28642,6 @@ class TranscriptionEngine:
         if segments:
             completeness = self._check_chunk_completeness(audio_len, segments)
             if completeness < 0.3:
-                # S17-A1: zu info degradiert (tritt regelmäßig bei
-                # Whisper-Leerlauf auf, ist normal, kein Handlungsbedarf).
                 logger.info(
                     f"[TRANSCRIBE] ℹ️ Niedrige Vollständigkeit: {completeness:.1%} "
                     f"({len(segments)} Segmente für {audio_len} Bytes)",
@@ -28371,8 +28791,6 @@ class TranscriptionEngine:
         _stripped = text.strip().rstrip("。.！!?？ ").strip()
 
         if _stripped in self._KNOWN_HALLUCINATIONS_EXACT:
-            # S17-A2a: zu info degradiert (Filter greift sowieso,
-            # das ist nur Diagnose-Info, kein Warnfall).
             logger.info(
                 f"[TRANSCRIBE] ℹ️ Halluzinations-Filter: exakte Phrase "
                 f"'{_stripped[:40]}' verworfen",
@@ -28381,8 +28799,8 @@ class TranscriptionEngine:
             return True
 
         _is_cjk = any(
-            "\u4e00" <= c <= "\u9fff"  # CJK Unified Ideographs
-            or "\u3040" <= c <= "\u30ff"  # Hiragana + Katakana
+            "\u4e00" <= c <= "\u9fff"
+            or "\u3040" <= c <= "\u30ff"  
             for c in text
         )
         if _is_cjk:
@@ -28638,7 +29056,7 @@ class TranscriptionEngine:
     ) -> list[str | None]:
         """Erstellt die Liste der zu testenden Sprachen."""
         candidates: list[str | None] = []
-        _excluded: list[tuple[str, str]] = []  # (lang, grund)
+        _excluded: list[tuple[str, str]] = []  
 
         if effective_language is not None:
             candidates.append(effective_language)
@@ -31383,6 +31801,42 @@ class TranscriptionEngine:
 
         language = self.forced_language or None
 
+        _LSC_LANGS = globals().setdefault("_LSC_PROBED_LANGS", set())
+        if language is not None and language not in _LSC_LANGS:
+            _LSC_LANGS.add(language)
+            try:
+                _lsc_mdl = self.model
+                if _lsc_mdl is not None and hasattr(_lsc_mdl, "detect_language"):
+                    _lsc_r = _lsc_mdl.detect_language(audio_np)
+                    _lsc_l = _lsc_r[0] if _lsc_r else None
+                    _lsc_p = _lsc_r[1] if len(_lsc_r) > 1 else None
+                    _lsc_pf = float(_lsc_p) if _lsc_p is not None else 0.0
+                    log_debug(
+                        "language",
+                        f"[LSC-PROBE] audio={_lsc_l} p={_lsc_pf:.3f} "
+                        f"gewaehlt={language}",
+                    )
+                    if (
+                        _lsc_l
+                        and _lsc_l.lower() != language.lower()
+                        and _lsc_pf >= 0.60
+                    ):
+                        _lsc_msg = (
+                            f"⚠️ Sprache-Mismatch: Audio wirkt wie "
+                            f"'{_lsc_l}' (Konfidenz {_lsc_pf:.2f}) "
+                            f"— gewählt: '{language}'. Transkription "
+                            f"läuft in '{language}'."
+                        )
+                        logger.warning("[LSC] %s", _lsc_msg)
+                        _lsc_bus = getattr(self, "event_bus", None)
+                        if _lsc_bus is not None:
+                            try:
+                                _lsc_bus.emit("info", _lsc_msg)
+                            except Exception:
+                                pass
+            except Exception as _lsc_e:
+                log_debug("language", f"[LSC] Probe-Fehler: {_lsc_e}")
+
         with self._state_lock:
             vad_language = self.forced_language or self._last_detected_language
         vad_params = self._get_vad_parameters(vad_language)
@@ -32921,10 +33375,6 @@ class TranscriptionEngine:
                                 auto_lang,
                             )
                     elif auto_lang in WHISPER_SUPPORTED_LANGUAGES:
-                        # PATCH LANG1: auto_lang als Soft-Hint nutzen.
-                        # Vorher: effective_language = None -> Whisper
-                        # musste bei jedem Chunk neu erkennen und
-                        # halluzinierte bei kurzen Audio-Stuecken.
                         effective_language = auto_lang
                         _lang_source = "auto_soft"
                         if DEBUG_LEVEL >= 3:
@@ -32973,7 +33423,6 @@ class TranscriptionEngine:
                     condition_on_previous_text,
                 )
 
-        # ▼ NEU — Extended Debug S14: Opt-in via DW_WHISPER_NO_CONDITION=1
         try:
             import os as _os_wnc  # noqa: PLC0415
             if _os_wnc.getenv("DW_WHISPER_NO_CONDITION", "").strip().lower() in ("1", "true", "yes"):
@@ -32988,22 +33437,13 @@ class TranscriptionEngine:
         except Exception:
             pass
 
-        # === PATCH F18: force condition_on_previous_text=False for streams ===
-        # Safety-Guard: Bei Live-Streams fuehrt True zu
-        # Endlos-Halluzinationen (Chunk N halluziniert, Chunk N+1
-        # nutzt es als Kontext). Fuer Streams IMMER False.
-        # === PATCH F18b: unconditional copt=False ===
-        # IMMER False fuer Streams. True fuehrt zu Endlos-Halluzinationen
-        # (Chunk N halluziniert, Chunk N+1 nutzt es als Kontext).
-        # Override moeglich via DW_WHISPER_NO_CONDITION=0 (siehe oben).
         if condition_on_previous_text:
-            logger.warning(
+            _warn_once(
+                "f18b_condition",
                 "[F18b] condition_on_previous_text=True -> auf False "
-                "erzwungen (Halluzinations-Schutz)"
+                "erzwungen (Halluzinations-Schutz)",
             )
             condition_on_previous_text = False
-        # === END PATCH F18b ===
-        # === END PATCH F18 ===
 
         kwargs: dict[str, Any] = {
             "language": effective_language,
@@ -33021,9 +33461,6 @@ class TranscriptionEngine:
             "word_timestamps": include_timestamps,
         }
 
-        # === PATCH W1b: initial_prompt into transcribe kwargs ===
-        # Whisper initial_prompt aus Nutzer-Kontext (sprach-agnostisch)
-        # Nur wenn Zielsprache eindeutig (nicht auto)
         try:
             _w1_raw = getattr(
                 self.settings, "summary_context", ""
@@ -33052,7 +33489,6 @@ class TranscriptionEngine:
                 )
         except Exception as _w1_exc:
             logger.debug("[W1] Fehler: %s", _w1_exc)
-        # === END PATCH W1b ===
 
         if self.settings.vad_filter:
             kwargs["vad_filter"] = True
@@ -33487,7 +33923,6 @@ class TranscriptionEngine:
                 total_confidence,
             )
 
-        # Session 7 (Debug): [WHISPER-SEG] pro Chunk
         if valid_segments:
             try:
                 _confs_dbg = [
@@ -35079,10 +35514,6 @@ class TranscriptionEngine:
         min_confidence = getattr(self, "_min_segment_confidence", 0.10)
         if confidence < min_confidence:
             return False
-        # Session 6 (Bug A.4): text_core einmal zentral berechnen. Whisper
-        # haengt bei kurzen Aeusserungen Punkt-Padding an (KI..., Ja,...).
-        # Alle Laengen- und Ratio-Checks laufen auf dem Kern-Text — sonst
-        # lehnt der alnum_ratio<0.3-Check valide Kurztexte ab.
         text_core = text.strip(".!?,;: ")
         if len(text_core) < 2:
             return False
@@ -35383,14 +35814,28 @@ class TranscriptionEngine:
                     "– nichts wiederherzustellen",
                 )
 
-        if DEBUG_LEVEL >= 4:
-            with self._auto_detected_language_lock:
-                _kept_auto = self._last_auto_detected_language
+        _lang_reset_old = None
+        with self._auto_detected_language_lock:
+            if self._last_auto_detected_language is not None:
+                _lang_reset_old = self._last_auto_detected_language
+                self._last_auto_detected_language = None
+                did_reset = True
+            _hist = getattr(self, "_language_history", None)
+            if _hist is not None:
+                try:
+                    _hist.clear()
+                except Exception:
+                    pass
+            if getattr(self, "_language_hint_active", False):
+                self._language_hint_active = False
+                if _lang_reset_old is None:
+                    did_reset = True
+        if DEBUG_LEVEL >= 3:
             log_debug(
                 "language",
-                "reset_fallback_state: _last_auto_detected_language "
-                "bewusst beibehalten ('%s')",
-                _kept_auto,
+                "reset_fallback_state: Auto-Lang %s + History + Hint "
+                "zurueckgesetzt",
+                f"'{_lang_reset_old}'" if _lang_reset_old else "(war leer)",
             )
 
         if did_reset and self.event_bus is not None:
@@ -36600,10 +37045,6 @@ class YtDlpHelper:
         "default_timeout": 30,
         "live_timeout": 60,
         "quick_live_timeout": 20,
-        # Session 6 (JSON-Fix): 45 -> 20. Die 45s kamen nie zum
-        # Tragen, weil YouTube cookie-lose Requests blockt. 20s
-        # reichen als Fallback, parallel laeuft der Cookie-Pfad
-        # bereits in ~1.6s erfolgreich.
         "deep_live_timeout": 20,
         "socket_timeout_normal": 30,
         "socket_timeout_live": 45,
@@ -37933,13 +38374,6 @@ class YtDlpHelper:
                     except Exception:
                         pass
 
-                # S17-B4: communicate() statt wait()-Loop.
-                # Der alte Loop rief nur proc.wait(timeout=0.1) in einer
-                # while-Schleife und liest die Pipes erst NACH Prozessende.
-                # Wenn das Kind (yt-dlp) mehr als die Pipe-Puffergröße
-                # (~64 KB) in stdout/stderr schreibt, blockiert es auf write()
-                # — Deadlock bis zum Deadline-Timer. communicate() liest
-                # die Pipes kontinuierlich während des Wartens.
                 if cancel_event and cancel_event.is_set():
                     cls._terminate_process(proc)
                     return (None, "Cancelled", -1) if return_stderr else None
@@ -38518,6 +38952,10 @@ class YtDlpHelper:
         logger = logging.getLogger("dragon")
         debug = DEBUG_LEVEL >= 2
         extraction_id = f"{int(time.time() * 1000)}"
+        logger.error(
+            f"[DIAG-2] _start_ffmpeg_direct AUFGERUFEN: "
+            f"audio_url={audio_url[:80]!r}, is_live={is_live}"
+        )
 
         if not hasattr(cls, "_audio_url_cache"):
             cls._audio_url_cache = {}
@@ -39322,12 +39760,6 @@ class YtDlpHelper:
                 else cls._config.get("deep_live_timeout", 30)
             )
 
-        # Session 6 (JSON-Fix): use_cookies=True statt False.
-        # Der parallele StreamInfoExtractor laeuft mit Cookies und
-        # ist in ~1.6s fertig. Der cookie-lose Pfad lief dagegen
-        # immer in den vollen Timeout (YouTube Bot-Detection).
-        # Bei Cookies-Fehler greift der Fallback ueber
-        # `effective_browser = None` und die kurze Timeout-Kette.
         data = cls.get_json(
             url,
             timeout=timeout,
@@ -40347,7 +40779,12 @@ class YtDlpHelper:
         if not info:
             return {}
         return {
-            "channel": info.get("channel", info.get("uploader", "unknown")),
+            "channel": (
+                info.get("uploader_id")
+                if isinstance(info.get("uploader_id"), str)
+                and info.get("uploader_id", "").startswith("@")
+                else info.get("channel", info.get("uploader", "unknown"))
+            ),
             "channel_id": info.get("channel_id", info.get("uploader_id", "")),
             "channel_url": info.get("channel_url", info.get("uploader_url", "")),
             "subscriber_count": info.get("channel_follower_count", 0),
@@ -45055,7 +45492,7 @@ class FFmpegManager:
 
             self.read_thread = None
             self.read_stop = None
-            self.read_buffer = b""
+            self.read_buffer = bytearray()  # [FIX-v14] war b""
             self.current_read_future = None
             self.adaptive_timeout = None
             self.watermark_level = 0.0
@@ -45381,10 +45818,7 @@ class FFmpegManager:
             import subprocess
             import threading as _threading
             import time as _t5_f5
-
             _logger = logging.getLogger("dragon")
-
-            # Session 7 (Bug F.5): Timing-Instrumentierung
             _t5_total = _t5_f5.monotonic()
 
             try:
@@ -45500,11 +45934,6 @@ class FFmpegManager:
 
             _t5_x = _t5_f5.monotonic()
             _pipes_closed = 0
-            # Session 7 (Bug F.5.3): pipe.close() blockiert auf Enkel-
-            # Kindern, die FD offen halten. F.4 hat denselben Fix in
-            # _cleanup_pipe_resources; hier in _ProcessInfo.dispose
-            # fehlte er. Close in Daemon-Thread mit 50 ms Timeout,
-            # dann FD-Direct-Close als Notausgang.
             import os as _os_f53
             for proc in (self.process, self.yt_process):
                 if proc is None:
@@ -45550,7 +45979,7 @@ class FFmpegManager:
 
             self.read_thread = None
             self.read_stop = None
-            self.read_buffer = b""
+            self.read_buffer = bytearray()  # [FIX-v14] war b""
             self.stderr_thread = None
             self.stop_stderr = _threading.Event()
             self.yt_stderr_thread = None
@@ -45776,6 +46205,124 @@ class FFmpegManager:
 
         return use_cookies, browser, proxy_url, cookie_file
 
+    # ══════════════════════════════════════════════════════════════════
+    # [FIX-v56] AUTO-UPDATE yt-dlp
+    # ══════════════════════════════════════════════════════════════════
+
+    _YTDLP_CHECK_INTERVAL_DAYS = 7
+    _YTDLP_LAST_CHECK_KEY = "ytdlp_last_check_ts"
+
+    def _should_auto_update_ytdlp(self) -> bool:
+        """[FIX-v56] Prüft ob yt-dlp aktualisiert werden sollte (Alter > 7 Tage)."""
+        import time as _t56
+        import json as _json56
+        from pathlib import Path as _P56
+        try:
+            _state_file = _P56.home() / ".config" / "dragonwhisperer" / "ytdlp_state.json"
+            if _state_file.exists():
+                _data = _json56.loads(_state_file.read_text(encoding="utf-8"))
+                _last_ts = _data.get(self._YTDLP_LAST_CHECK_KEY, 0)
+                _age_days = (_t56.time() - _last_ts) / 86400.0
+                if _age_days < self._YTDLP_CHECK_INTERVAL_DAYS:
+                    return False
+            return True
+        except Exception:
+            return True
+
+    def _mark_ytdlp_checked(self) -> None:
+        """[FIX-v56] Setzt den 'letzter Check'-Timestamp."""
+        import time as _t56
+        import json as _json56
+        from pathlib import Path as _P56
+        try:
+            _state_file = _P56.home() / ".config" / "dragonwhisperer" / "ytdlp_state.json"
+            _state_file.parent.mkdir(parents=True, exist_ok=True)
+            _data = {}
+            if _state_file.exists():
+                _data = _json56.loads(_state_file.read_text(encoding="utf-8"))
+            _data[self._YTDLP_LAST_CHECK_KEY] = _t56.time()
+            _state_file.write_text(_json56.dumps(_data, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    def _ensure_ytdlp_fresh(self, timeout: float = 90.0) -> bool:
+        """[FIX-v56] Stellt sicher, dass yt-dlp aktuell ist (synchron)."""
+        import logging
+        import subprocess
+        _logger = logging.getLogger("dragon")
+        if not self._should_auto_update_ytdlp():
+            return True
+        _logger.error(
+            "[AUTO-UPDATE] 🔧 yt-dlp-Update fällig (Alter > %d Tage) – "
+            "starte Update (max %.0fs)...",
+            self._YTDLP_CHECK_INTERVAL_DAYS, timeout,
+        )
+        try:
+            _result = subprocess.run(
+                ["yt-dlp", "-U"], capture_output=True, text=True,
+                timeout=timeout, check=False,
+            )
+            if _result.returncode == 0:
+                _logger.error("[AUTO-UPDATE] ✅ yt-dlp-Update erfolgreich")
+                self._mark_ytdlp_checked()
+                return True
+            _logger.warning("[AUTO-UPDATE] ⚠️ yt-dlp-Update fehlgeschlagen")
+            self._mark_ytdlp_checked()
+            return True
+        except subprocess.TimeoutExpired:
+            _logger.warning("[AUTO-UPDATE] ⏰ yt-dlp-Update Timeout (%.0fs)", timeout)
+            return True
+        except Exception as _e:
+            _logger.warning("[AUTO-UPDATE] ⚠️ Update-Fehler: %s", _e)
+            return True
+
+    # ══════════════════════════════════════════════════════════════════
+    # [FIX-v57] CLIENT-FALLBACK-CHAIN
+    # ══════════════════════════════════════════════════════════════════
+
+    def _get_client_fallback_chain(self, video_url: str, platform: str) -> list[dict]:
+        """[FIX-v57] Client-Fallback-Strategien pro Plattform."""
+        _vl = (video_url or "").lower()
+        _chain = []
+        if "youtube.com" in _vl or "youtu.be" in _vl or "googlevideo.com" in _vl:
+            for _client in ("tv_simply", "tv", "ios", "mweb", "android",
+                            "web_creator", "web_safari", "tv_embedded",
+                            "web_embedded", "ios_music"):
+                _chain.append({
+                    "extractor_args": ["--extractor-args", f"youtube:player_client={_client}"],
+                    "impersonate": None,
+                    "label": f"youtube:player_client={_client}",
+                })
+            _chain.append({
+                "extractor_args": ["--extractor-args", "youtube:player_client=tv"],
+                "impersonate": "chrome",
+                "label": "youtube:tv + impersonate chrome",
+            })
+            _chain.append({
+                "extractor_args": ["--extractor-args", "youtube:player_client=ios"],
+                "impersonate": "safari",
+                "label": "youtube:ios + impersonate safari",
+            })
+        elif "twitch.tv" in _vl or "ttvnw.net" in _vl:
+            for _imp in ("chrome", "firefox", "safari", "edge", None):
+                _chain.append({
+                    "extractor_args": [], "impersonate": _imp,
+                    "label": f"twitch:impersonate={_imp or 'none'}",
+                })
+        elif "tiktok.com" in _vl or "tiktokcdn" in _vl:
+            for _imp in ("chrome", "safari", "firefox"):
+                _chain.append({
+                    "extractor_args": [], "impersonate": _imp,
+                    "label": f"tiktok:impersonate={_imp}",
+                })
+        else:
+            for _imp in ("chrome", "firefox", None):
+                _chain.append({
+                    "extractor_args": [], "impersonate": _imp,
+                    "label": f"generic:impersonate={_imp or 'none'}",
+                })
+        return _chain
+
     def _start_stream_pipe_mode(
         self,
         video_url: str,
@@ -45788,7 +46335,7 @@ class FFmpegManager:
         cookies_browser: str | None = None,
         cookies_file: str | None = None,
         cookies_string: str | None = None,
-        queue_maxsize: int = 100,
+        queue_maxsize: int = 2000,  # [FIX-v30] war 100 – Queue nicht mehr voll
         yt_timeout: int | None = None,
         ffmpeg_timeout: int | None = None,
         extra_yt_args: list[str] | None = None,
@@ -45862,7 +46409,7 @@ class FFmpegManager:
         cookies_browser: str | None = None,
         cookies_file: str | None = None,
         cookies_string: str | None = None,
-        queue_maxsize: int = 100,
+        queue_maxsize: int = 2000,  # [FIX-v30] war 100 – Queue nicht mehr voll
         yt_timeout: int | None = None,
         ffmpeg_timeout: int | None = None,
         extra_yt_args: list[str] | None = None,
@@ -45877,6 +46424,45 @@ class FFmpegManager:
         """Eigentliche Implementierung des Pipe-Modus (yt-dlp | ffmpeg).
         # VRAM-Idle-Unload canceln vor Stream-Start (Race-Schutz)
         """
+        # [FIX-v58] import logging an den Anfang (behebt UnboundLocalError)
+        import logging
+        # [FIX-v56] Auto-Update yt-dlp VOR dem ersten yt-dlp-Aufruf
+        # [FIX-v58] logging-Scope-Bug behoben – verwende vorhandenen logger
+        logger = logging.getLogger("dragon")
+        try:
+            if hasattr(self, "_ensure_ytdlp_fresh"):
+                _fresh_ok = self._ensure_ytdlp_fresh(timeout=90.0)
+                if not _fresh_ok:
+                    _logger_56.warning(
+                        "[PIPE][FIX-v56] yt-dlp-Update nicht erfolgreich"
+                    )
+        except Exception as _au_e:
+            _logger_56.debug("[PIPE][FIX-v56] Auto-Update-Check: %s", _au_e)
+
+        # [FIX-v17] original_url für HLS-URLs
+        # HLS-URLs (ttvnw.net, googlevideo.com) sind zeitlich signiert.
+        # yt-dlp braucht die Original-Seiten-URL für HLS-Refresh.
+        _orig_url_v17 = kwargs.get("original_url")
+        if (
+            _orig_url_v17
+            and isinstance(_orig_url_v17, str)
+            and video_url
+            and isinstance(video_url, str)
+        ):
+            _vl_v17 = video_url.lower()
+            if (
+                "ttvnw.net" in _vl_v17
+                or ".m3u8" in _vl_v17
+                or "googlevideo.com" in _vl_v17
+            ):
+                import logging as _log_v17
+                _log_v17.getLogger("dragon").error(
+                    "[PIPE] 🔗 original_url aktiviert: %s → %s",
+                    video_url[:80],
+                    _orig_url_v17[:80],
+                )
+                video_url = _orig_url_v17
+        # [FIX-v17] ENDE
         import contextlib
         import errno
         import logging
@@ -45889,9 +46475,11 @@ class FFmpegManager:
         import time
         from urllib.parse import urlparse
 
-        _READ_BLOCK_SIZE = 131_072
+        # [FIX-v30] Kleinere Chunks (64 KB) für schnellere Reaktion
+        #   (vorher: 128 KB Read-Block, 320 KB Chunk → 10s Verzögerung bei 32 KB/s)
+        _READ_BLOCK_SIZE = 65_536
         _POLL_INTERVAL_S = 0.1
-        _DEFAULT_CHUNK_BYTES = 320_000
+        _DEFAULT_CHUNK_BYTES = 65_536
         _MIN_FLUSH_BYTES = 3_200
         _MAX_BUFFER_BYTES = 4 * 1024 * 1024
         _QUEUE_PUT_TIMEOUT_S = 1.0
@@ -45899,9 +46487,6 @@ class FFmpegManager:
         _CLEANUP_SIGKILL_S = 1.0
         _MAX_READER_STATS = 100
         _STDERR_RING_LINES = 500
-        # S17-B5: Default 30.0 statt 10.0 – 10s waren bei Live-
-        # Streams mit variabler Netzqualität zu aggressiv (Fehlalarm).
-        # Konfigurierbar via DW_READER_STALL_S.
         try:
             _READER_HEALTH_WARN_AFTER_S = float(
                 os.getenv("DW_READER_STALL_S", "30.0")
@@ -46062,12 +46647,49 @@ class FFmpegManager:
                         pass
 
                     _ls = stripped.lstrip()
+                    # [FIX-v27] ffmpeg-spezifische Fehler erkennen
+                    _ffmpeg_error_patterns = (
+                        "Error opening input",
+                        "Error reading from pipe",
+                        "Invalid data found",
+                        "Could not find codec",
+                        "Task finished with error",
+                        "Error muxing a packet",
+                        "Error submitting a packet",
+                        "Broken pipe",
+                        "Conversion failed",
+                        "pipe:0: Invalid data",
+                        "No such file or directory",
+                        "Unknown encoder",
+                        "Decoder not found",
+                        "Option not found",
+                        "Error while decoding",
+                        "header missing",
+                        "moov atom not found",
+                        "non-existing PPS",
+                        "Timestamps are unset",
+                        "Could not write header",
+                        "Packet mismatch",
+                    )
+                    _is_ffmpeg_error = (
+                        label == "ffmpeg"
+                        and any(pat in stripped for pat in _ffmpeg_error_patterns)
+                    )
                     _is_error = (
                         _ls.startswith("ERROR:")
                         or _ls.startswith("Traceback (most recent call last)")
                         or bool(_RE_PYERR.match(_ls))
+                        or _is_ffmpeg_error
                     )
                     _is_warning = _ls.startswith("WARNING:") and not _is_error
+                    # [FIX-v27] ffmpeg-Ausgaben IMMER auf WARNING-Level zeigen
+                    #   (nicht nur Fehler – bei Diagnose wollen wir alles sehen)
+                    _ffmpeg_all = (
+                        label == "ffmpeg"
+                        and not _is_error
+                        and not _is_warning
+                        and debug_level <= 0
+                    )
 
                     if _is_error and _was_user_stop(30.0):
                         for _pat in (
@@ -46119,9 +46741,27 @@ class FFmpegManager:
 
                     if _log_everything:
                         logger.debug("[%s stderr] %s", label, stripped)
+                    # [FIX-v27] ffmpeg-Ausgaben sichtbar machen
+                    if _ffmpeg_all:
+                        logger.warning("[%s stderr] %s", label, stripped)
+                    # [FIX-v16] yt-dlp stderr IMMER zeigen (Diagnose)
+                    if label == "yt-dlp" and debug_level <= 0:
+                        logger.info("[%s stderr] %s", label, stripped)
             except Exception:
                 pass
             finally:
+                # [FIX-v26] yt-dlp stderr FINAL-Log (alle Zeilen)
+                try:
+                    if label == "yt-dlp":
+                        _buf26 = getattr(proc, "_drained_stderr_lines", None)
+                        if _buf26:
+                            logger.error(
+                                "[%s stderr FINAL] %d Zeilen:\n%s",
+                                label, len(_buf26),
+                                "\n".join(str(x) for x in _buf26[-30:]),
+                            )
+                except Exception:
+                    pass
                 with contextlib.suppress(Exception):
                     proc.stderr.close()
 
@@ -46886,23 +47526,83 @@ class FFmpegManager:
             if extra_yt_args:
                 cmd.extend(extra_yt_args)
             if is_live and not getattr(self, "_is_vod_playback", False):
-                cmd.extend(["--wait-for-video", "10"])
-                # S16-P1: HLS-Refresh für Nicht-YouTube-Livestreams.
-                # Twitch/Kick/Rumble liefern HLS-Playlist-URLs, deren
-                # Segmente periodisch neu signiert werden. Ohne
-                # --hls-use-mpegts re-muxt yt-dlp HLS→MPEG-TS bei jedem
-                # Playlist-Reload und der ffmpeg-Reader stirbt nach ~2 min.
-                # --hls-prefer-native bevorzugt ffmpegs nativen HLS-Parser.
-                if not _is_youtube:
-                    cmd.append("--hls-use-mpegts")
-                    cmd.append("--hls-prefer-native")
+                # [FIX-v26] --wait-for-video plattformabhängig
+                _wait_sec = 15
+                _vl_wait = video_url.lower() if video_url else ""
+                if any(_p in _vl_wait for _p in ("twitch.tv", "ttvnw.net")):
+                    _wait_sec = 20
+                elif any(_p in _vl_wait for _p in ("tiktok.com", "tiktokcdn")):
+                    _wait_sec = 10
+                cmd.extend(["--wait-for-video", str(_wait_sec)])
+                # [FIX-v26] --hls-use-mpegts und --hls-prefer-native ENTFERNT
+                #   Diese Flags verursachten bei Twitch Datenstopp nach ~11s.
+                # [FIX-v34] FIX-v26-Log: ERROR → DEBUG
+                logger.debug(
+                    "[PIPE][FIX-v26] yt-dlp wait_for_video=%ds, hls_flags=aus "
+                    "(url=%s)",
+                    _wait_sec, _vl_wait[:80],
+                )
             if user_agent:
                 cmd.extend(["--user-agent", user_agent])
             if add_headers:
                 for k, v in add_headers.items():
                     cmd.extend(["--add-header", f"{k}: {v}"])
             cmd.extend(_cookie_args)
-            cmd.append(video_url)
+            # [FIX-v15] original_url bevorzugen (Twitch-HLS-URLs
+            #   sind signiert und laufen nach ~12s ab. yt-dlp braucht
+            #   die Seiten-URL, um HLS-Refresh zu machen.)
+            _ytdlp_url = video_url
+            try:
+                _orig = kwargs.get("original_url")
+                if _orig and isinstance(_orig, str):
+                    _ytdlp_url = _orig
+                    if debug_level >= 3:
+                        logger.debug(
+                            "[PIPE][%s] 🔗 yt-dlp bekommt original_url: %s",
+                            call_id,
+                            _orig[:80],
+                        )
+            except Exception:
+                pass
+            # [FIX-v26] Plattform-Diagnose (ERROR-Level)
+            try:
+                _vl_diag = _ytdlp_url.lower()
+                _diag_plat = "unknown"
+                _plat_map = (
+                    ("youtube", ("youtube.com", "youtu.be", "googlevideo.com")),
+                    ("twitch", ("twitch.tv", "ttvnw.net")),
+                    ("tiktok", ("tiktok.com", "tiktokcdn", "tiktokv.com")),
+                    ("kick", ("kick.com", "kick.tv")),
+                    ("rumble", ("rumble.com",)),
+                    ("facebook", ("facebook.com", "fb.watch")),
+                    ("twitter", ("twitter.com", "x.com", "video.twimg.com")),
+                    ("instagram", ("instagram.com", "cdninstagram.com")),
+                    ("vimeo", ("vimeo.com", "vimeocdn.com")),
+                    ("dailymotion", ("dailymotion.com", "dmcdn.net")),
+                    ("trovo", ("trovo.live",)),
+                    ("dlive", ("dlive.tv",)),
+                    ("odysee", ("odysee.com",)),
+                )
+                for _plat_name, _plat_patterns in _plat_map:
+                    if any(_pat in _vl_diag for _pat in _plat_patterns):
+                        _diag_plat = _plat_name
+                        break
+                # [FIX-v34] FIX-v26-Plattform-Log: ERROR → DEBUG
+                logger.debug(
+                    "[PIPE][FIX-v26] yt-dlp Plattform=%s | url=%s",
+                    _diag_plat, _ytdlp_url[:120],
+                )
+            except Exception:
+                pass
+            # [FIX-v57] Client-Fallback: wenn aktiv, args + impersonate anhängen
+            _fb_args = getattr(self, "_client_fallback_args", None)
+            _fb_imp = getattr(self, "_client_fallback_impersonate", None)
+            if _fb_args:
+                cmd.extend(_fb_args)
+            if _fb_imp:
+                cmd.extend(["--impersonate", _fb_imp])
+
+            cmd.append(_ytdlp_url)
             return cmd
 
         if video_url and video_url.startswith("file://"):
@@ -46976,7 +47676,9 @@ class FFmpegManager:
                     start_new_session=True,
                 )
                 _mark_phase(f"t_yt_spawn_attempt_{_attempt_idx}")
-                logger.info(
+                # [FIX-v29] INFO→WARNING bei debug_level<3
+                _log_fn = logger.warning if debug_level < 3 else logger.info
+                _log_fn(
                     "[PIPE][%s] ✅ yt-dlp gestartet (Versuch %d/%d, "
                     "Format=%r, PID=%d, nach %.0fms)",
                     call_id,
@@ -47043,13 +47745,7 @@ class FFmpegManager:
                     )
 
                     if _reason != "format_unavailable":
-                        # Session 8 - Bug Cookie: 403/Cookie-Fehler erkennen
                         _stderr_lower = (_stderr_preview or "").lower()
-                        # S17-B8: Permanente Fehler erkennen – kein Retry
-                        # mit anderen Formaten, weil die Ursache nicht am
-                        # Format liegt (Stream offline, Video entfernt,
-                        # privat, Geo-Sperre). Spart ~30s Wartezeit und
-                        # 8 Phantom-ERROR-Logs pro fehlgeschlagenem Stream.
                         _is_permanent_err = any(
                             _p in _stderr_lower
                             for _p in (
@@ -47079,8 +47775,6 @@ class FFmpegManager:
                                     format=_attempt_fmt,
                                     reason=_stderr_preview[:120],
                                 )
-                            # S17-B8b: URL global markieren, damit
-                            # äußere Retry-Layer abbrechen.
                             with contextlib.suppress(Exception):
                                 _mark_permanent_fail(video_url)
                             _last_error = {
@@ -47089,7 +47783,6 @@ class FFmpegManager:
                                 "stderr": _stderr_preview[:500],
                                 "reason": "permanent_error",
                             }
-                            # Aus dem Format-Loop ausbrechen – kein Retry.
                             yt_proc = None
                             _cleanup(_attempt_yt, force=True)
                             break
@@ -47291,7 +47984,9 @@ class FFmpegManager:
                 start_new_session=True,
             )
             _mark_phase("t_ff_spawn")
-            logger.info(
+            # [FIX-v29] INFO→WARNING bei debug_level<3
+            _log_fn_ff = logger.warning if debug_level < 3 else logger.info
+            _log_fn_ff(
                 "[PIPE][%s] ✅ ffmpeg gestartet (PID: %d, nach %.0fms)",
                 call_id,
                 ff_proc.pid,
@@ -47342,6 +48037,32 @@ class FFmpegManager:
 
             reader_stats["start_time"] = time.monotonic()
             _mark_phase("t_reader_start")
+
+            # [FIX-v27] ff_proc exit-code-Diagnose (nach Reader-Ende)
+            def _log_ffmpeg_exit(_ff_proc=ff_proc, _cid=call_id):
+                try:
+                    if _ff_proc.poll() is not None:
+                        logger.error(
+                            "[PIPE][%s][FIX-v27] ff_proc exit=%s "
+                            "(war nicht 0 → siehe stderr-Ausgaben oben)",
+                            _cid, _ff_proc.poll(),
+                        )
+                except Exception:
+                    pass
+            # Aufräum-Thread: loggt exit-code nach 2s
+            try:
+                import threading as _thr27
+                _thr27.Timer(2.0, _log_ffmpeg_exit).start()
+            except Exception:
+                pass
+
+            # [FIX-v30b] Diagnose-Zähler initialisieren (fehlte in v30)
+            _v30_read_calls = 0
+            self._v33_fallback_logged = False  # [FIX-v33] Reset pro Stream
+            _v30_bytes_total = 0
+            _v30_last_log = time.monotonic()
+            _v30_consecutive_zero = 0
+            _v30_read_errors = 0
 
             target_chunk_size = _DEFAULT_CHUNK_BYTES
             overlap_bytes = 0
@@ -47437,6 +48158,38 @@ class FFmpegManager:
                         break
 
                     read_iterations += 1
+                    # [FIX-v30] select() mit Timeout vor read() – erkennt
+                    #   Blockade und loggt Diagnose (statt stumm zu warten)
+                    try:
+                        import select as _sel_v30
+                        _ready_v30, _, _ = _sel_v30.select(
+                            [ff_proc.stdout], [], [], 2.0
+                        )
+                        if not _ready_v30:
+                            _v30_consecutive_zero += 1
+                            if _v30_consecutive_zero == 5:
+                                # Nach 10 Sekunden ohne Daten
+                                logger.error(
+                                    "[PIPE][%s][FIX-v30] ⚠️ 5× select-Timeout "
+                                    "(10s ohne Daten von ff_proc.stdout) | "
+                                    "read_calls=%d, bytes=%d, "
+                                    "ff_proc.poll=%s, yt_proc.poll=%s",
+                                    call_id, _v30_read_calls, _v30_bytes_total,
+                                    ff_proc.poll() if ff_proc else "?",
+                                    yt_proc.poll() if yt_proc else "?",
+                                )
+                            if ff_proc.poll() is not None:
+                                logger.error(
+                                    "[PIPE][%s][FIX-v30] ❌ ff_proc ist "
+                                    "gestorben (exit=%s) – Reader bricht ab",
+                                    call_id, ff_proc.poll(),
+                                )
+                                break
+                            continue
+                        _v30_consecutive_zero = 0
+                    except Exception as _sel_e:
+                        # select nicht verfügbar – weiter mit read() direkt
+                        pass
                     try:
                         data = ff_proc.stdout.read(_READ_BLOCK_SIZE)
                     except InterruptedError:
@@ -47462,8 +48215,82 @@ class FFmpegManager:
                         break
 
                     if not data:
+                        logger.error(
+                            "[PIPE][%s][FIX-v30] ⚠️ read() lieferte EOF "
+                            "(0 Bytes) | read_calls=%d, bytes_total=%d | "
+                            "ff_proc.poll=%s, yt_proc.poll=%s",
+                            call_id, _v30_read_calls, _v30_bytes_total,
+                            ff_proc.poll() if ff_proc else "?",
+                            yt_proc.poll() if yt_proc else "?",
+                        )
                         _flush_remaining_buffer()
                         break
+
+                    # [FIX-v30] Diagnose-Zähler erhöhen
+                    _v30_read_calls += 1
+                    _v30_bytes_total += len(data)
+
+                    # [FIX-v32] Aktivitäts-Zeitstempel auf FFmpegManager
+                    #   Der Health-Check (AudioProcessor) und der
+                    #   Inline-Reader (FFmpegManager) sind in verschie-
+                    #   denen Klassen. Aber beide haben Zugriff auf
+                    #   denselben FFmpegManager (state.ffmpeg).
+                    #   Wir setzen hier einen Zeitstempel, den der
+                    #   Health-Check auslesen kann.
+                    try:
+                        self._inline_reader_last_data = time.time()
+                        self._inline_reader_chunks = _v30_read_calls
+                        self._inline_reader_bytes = _v30_bytes_total
+                    except Exception:
+                        pass
+
+                    # [FIX-v31] pinfo.last_activity aktualisieren
+                    try:
+                        _v31_pid = ff_proc.pid if ff_proc is not None else None
+                        _v31_pinfo = (
+                            getattr(self, "_processes", {}).get(_v31_pid)
+                            if _v31_pid is not None
+                            else None
+                        )
+                        # [FIX-v33] Fallback-Lookup (Key-Mismatch: _processes
+                        #   ist unter 'stream_...' gespeichert, nicht unter PID)
+                        if _v31_pinfo is None:
+                            _v33_procs = getattr(self, "_processes", {})
+                            if _v33_procs:
+                                _v31_pinfo = next(iter(_v33_procs.values()))
+                                if not getattr(self, "_v33_fallback_logged", False):
+                                    self._v33_fallback_logged = True
+                                    # [FIX-v34] FIX-v33-Log: ERROR → INFO
+                                    logger.info(
+                                        "[PIPE][%s][FIX-v33] pinfo über Fallback-Key "
+                                        "gefunden (PID=%s nicht gefunden, Keys=%s)",
+                                        call_id, _v31_pid,
+                                        list(_v33_procs.keys())[:3],
+                                    )
+                        if _v31_pinfo is not None:
+                            _v31_pinfo.last_activity = time.time()
+                            _v31_chunks = getattr(_v31_pinfo, "chunks_processed", 0)
+                            _v31_bytes = getattr(_v31_pinfo, "bytes_read", 0)
+                            _v31_pinfo.chunks_processed = _v31_chunks + 1
+                            _v31_pinfo.bytes_read = _v31_bytes + len(data)
+                    except Exception:
+                        pass
+
+                    # Alle 5 Sekunden Diagnose loggen (auch ohne Chunk-Flush)
+                    _now_v30 = time.monotonic()
+                    if _now_v30 - _v30_last_log >= 5.0:
+                        # [FIX-v34] Reader-Diagnose: ERROR → DEBUG
+                        logger.debug(
+                            "[PIPE][%s][FIX-v30] 📊 Reader-Diagnose: "
+                            "read_calls=%d, bytes_total=%d (%.1f KB/s), "
+                            "buffer=%d, queue=%d, chunks=%d",
+                            call_id, _v30_read_calls, _v30_bytes_total,
+                            _v30_bytes_total / max(1.0, _now_v30 - reader_stats["start_time"]) / 1024.0,
+                            len(buffer),
+                            output_queue.qsize() if hasattr(output_queue, "qsize") else "?",
+                            reader_stats["flushed_chunks"],
+                        )
+                        _v30_last_log = _now_v30
 
                     if len(buffer) + len(data) > max_buffer_bytes:
                         logger.warning(
@@ -48216,12 +49043,6 @@ class FFmpegManager:
                     id(output_queue),
                     is_live,
                 )
-                # Session 8 - Patch 6F: Reader-Thread-Referenz auf AP setzen.
-                # Hier ist der richtige Ort: nach _ProcessInfo-Erstellung und
-                # Registrierung, wo reader (Thread) und audio_processor beide
-                # garantiert verfuegbar sind. Vorherige Patch-Versuche waren
-                # in _start_pipe_mode() - einer Legacy-Methode, die nicht
-                # im aktiven Pipe-Pfad liegt.
                 _ap_ref = audio_processor
                 if _ap_ref is None:
                     _ap_ref = getattr(self, "audio_processor", None)
@@ -49611,9 +50432,6 @@ class FFmpegManager:
             ):
                 if _wp is None:
                     continue
-                # Session 7 (Bug F.5.2): 200 -> 100 ms. Nach SIGTERM
-                # (F.1) reagieren wohlwollende Prozesse in <50 ms oder
-                # gar nicht. 100 ms ist konservativ genug.
                 with contextlib.suppress(Exception):
                     _wp.wait(timeout=0.1)
                 if _wp.poll() is None:
@@ -49624,10 +50442,6 @@ class FFmpegManager:
                             f"Bug F.1b: SIGKILL -> {_wn} PID {_wp.pid}",
                             level=3,
                         )
-                        # Session 7 (Bug F.5.2): 200 -> 50 ms. SIGKILL
-                        # ist synchron - der Prozess ist beim poll()
-                        # bereits tot. 50 ms sind reiner Robustheits-
-                        # Puffer gegen ungewoehnliche Kernel-Situationen.
                         _wp.wait(timeout=0.05)
                     except Exception as _e:
                         _log_step(
@@ -49636,15 +50450,6 @@ class FFmpegManager:
                             level=3,
                         )
 
-            # Session 6 (Bug F.3): Reader-Thread kooperativ stoppen,
-            # BEVOR die Pipes geschlossen werden. Ohne diesen Schritt
-            # blockiert close() bis zu 500 ms, weil der Reader-Thread
-            # noch in read()/readline() haengt. Der Prozess ist durch
-            # F.1/F.1b bereits tot - der blockierte Syscall kehrt aber
-            # erst zurueck, wenn das FD geschlossen ist oder der Thread
-            # das Stop-Event sieht. Reihenfolge: F.1 SIGTERM ->
-            # F.1b SIGKILL -> F.3 read_stop -> _cleanup_pipe_resources
-            # (close in <10ms).
             _rs = getattr(pinfo, "read_stop", None)
             if _rs is not None:
                 with contextlib.suppress(Exception):
@@ -50011,7 +50816,7 @@ class FFmpegManager:
             url = getattr(pinfo, "url", "") or ""
             is_live = bool(getattr(pinfo, "is_live", False))
             buffer = getattr(pinfo, "read_buffer", b"") or b""
-            pinfo.read_buffer = b""
+            pinfo.read_buffer = bytearray()  # [FIX-v14] war b""
 
         _timeout_source: str
         if timeout_override is not None:
@@ -50237,13 +51042,35 @@ class FFmpegManager:
                 )
                 break
 
+            # [FIX-v34] object()-Payloads = Sentinel / Processing-Token
+            if type(data) is object:
+                _v34_sentinel = getattr(self, "_DISPATCHER_STOP_SENTINEL", None)
+                _v34_token = getattr(self, "_processing_token", None)
+                if _v34_sentinel is not None and data is _v34_sentinel:
+                    logger.debug(
+                        "[READ_DATA] Stop-Sentinel erkannt für %s – Loop-Ende",
+                        process_id,
+                    )
+                    break
+                if _v34_token is not None and data is _v34_token:
+                    logger.debug(
+                        "[READ_DATA] Processing-Token erkannt für %s – Loop-Ende",
+                        process_id,
+                    )
+                    break
+                # Unbekanntes object() – DEBUG statt WARNING
+                logger.debug(
+                    "[READ_DATA] object()-Payload unbekannt für %s – überspringe",
+                    process_id,
+                )
+                continue
+
             if not isinstance(data, (bytes, bytearray)):
-                logger.warning(
-                    "[READ_DATA] ⚠️ Unerwarteter Payload-Typ %s für %s – "
-                    "überspringe (repr=%r)",
+                logger.debug(
+                    "[READ_DATA] Unerwarteter Payload-Typ %s für %s – "
+                    "überspringe",
                     type(data).__name__,
                     process_id,
-                    data if not hasattr(data, "__len__") else "…",
                 )
                 continue
 
@@ -51793,8 +52620,6 @@ class FFmpegManager:
         result = None
         last_error_category = None
 
-        # S17-B8b: Wenn URL bereits bekannt als permanent tot,
-        # alle Mode-Versuche überspringen.
         if _is_permanent_fail(video_url):
             logger.warning(
                 "[STREAM_INTERNAL] ⛔ URL bekannt als dauerhaft nicht "
@@ -51810,7 +52635,6 @@ class FFmpegManager:
                 )
                 break
 
-            # S17-B8b: Marker könnte im vorigen Mode gesetzt worden sein.
             if _is_permanent_fail(video_url):
                 logger.info(
                     "[STREAM_INTERNAL] ⛔ Dauerhafter Fehler erkannt "
@@ -52551,6 +53375,11 @@ class FFmpegManager:
         import queue as queue_module
 
         logger = logging.getLogger("dragon")
+        # [FIX-v33] DIAG-3c: ERROR → DEBUG
+        logger.debug(
+            f"[DIAG-3c] _start_pipe_mode (Klasse A) AUFGERUFEN: "
+            f"url={url[:80]!r}, is_live={is_live}"
+        )
         debug_level = getattr(self, "debug_level", 0)
 
         logger.debug(
@@ -52678,12 +53507,6 @@ class FFmpegManager:
 
         _is_youtube = "youtube.com" in url.lower() or "youtu.be" in url.lower()
 
-        # HINWEIS (Session 3, Thema 3 — Parallelpfad):
-        # Diese Selektor-Liste ist die ÄUSSERE Auswahl (was versuchen wir
-        # als primary bei yt-dlp). Sie wird pro Plattform angepasst
-        # (YouTube vs. generisch). Eine innere Fallback-Kette existiert
-        # separat in `_do_start_stream_pipe_mode_impl@45055` und
-        # de-dupliziert nur. Keine echte Redundanz.
         if _is_youtube:
             format_selectors = [
                 "bestaudio/best",
@@ -52725,6 +53548,24 @@ class FFmpegManager:
                     f"🍪 cookies_browser für Versuch: {cookies_browser}",
                 )
 
+            # [FIX-v18] original_url aus AudioProcessor holen
+            #   kwargs enthält original_url nicht, wenn der
+            #   Aufruf-Stack es nicht durchreicht. Der AP hat es
+            #   in self._original_url (gesetzt in start_processing).
+            try:
+                _ap_v18 = audio_processor or getattr(self, "audio_processor", None)
+                if _ap_v18 is not None and "original_url" not in kwargs:
+                    _orig_v18 = getattr(_ap_v18, "_original_url", None)
+                    if _orig_v18 and isinstance(_orig_v18, str):
+                        kwargs["original_url"] = _orig_v18
+                        # [FIX-v34] FIX-v18-Log: ERROR → DEBUG
+                        logger.debug(
+                            "[PIPE][FIX-v18] original_url aus AP: %s",
+                            _orig_v18[:80],
+                        )
+            except Exception as _e18:
+                logger.error("[PIPE][FIX-v18] Fehler: %s", _e18)
+
             result = self._start_stream_pipe_mode(
                 video_url=url,
                 output_queue=output_queue,
@@ -52749,10 +53590,6 @@ class FFmpegManager:
                 **kwargs,
             )
 
-            # S17-B8c: Wenn _start_stream_pipe_mode einen dauerhaften
-            # Fehler erkannt hat (Marker wurde via _mark_permanent_fail
-            # gesetzt), NICHT weitere Formate durchprobieren – die Ursache
-            # liegt nicht am Format.
             if _is_permanent_fail(url):
                 _log_warning(
                     "⛔ Dauerhafter Fehler im Format-Loop erkannt "
@@ -54123,12 +54960,6 @@ class FFmpegManager:
                 name=f"PipeClose-{name}-{pipe_name}",
             )
             _t.start()
-            # Session 7 (Bug F.5): 500 ms -> 50 ms. Nach SIGKILL ist
-            # pipe.close() entweder sofort fertig oder blockiert bis
-            # zum Prozessende (Enkel-Kinder halten FD). Der haeufige
-            # Fall braucht <10 ms; Blockade wird von F.4 (FD-Direct-
-            # Close) in <1 ms gerettet. 500 ms Wartezeit war grob
-            # ueberdimensioniert.
             _t.join(timeout=0.05)
 
             if _t.is_alive():
@@ -54137,12 +54968,6 @@ class FFmpegManager:
                     f"    {name} {pipe_name}.close() blockiert – "
                     f"versuche FD-Direkt-Close",
                 )
-                # Session 6 (Bug F.4): Der Python-BufferedReader wartet
-                # auf Enkel-Kinder, die die Pipe offen halten. SIGTERM/
-                # SIGKILL an den Parent reicht nicht, weil Subshells
-                # die Pipe weiter offen halten. Direkter Kernel-FD-Close
-                # blockiert nie. Der BufferedReader bleibt inkonsistent,
-                # ist im Shutdown-Pfad aber irrelevant.
                 try:
                     _fd_f4 = pipe.fileno()
                     import os as _os_f4
@@ -56288,11 +57113,43 @@ class FFmpegManager:
         max_retries: int = 2,
         retry_delay: float = 1.0,
     ) -> str | None:
-        """Erstellt eine temporäre Cookie-Datei im Netscape-Format für FFmpeg."""
+        """Erstellt eine temporäre Cookie-Datei im Netscape-Format für FFmpeg.
+
+        Extrahiert YouTube-Cookies aus dem Browser (bevorzugt Firefox) über
+        vier Fallback-Methoden und schreibt sie in eine Netscape-konforme
+        Datei, die FFmpeg/yt-dlp lesen können.
+
+        Extraktionsreihenfolge:
+            1. yt-dlp Python-API (cookiejar.save) – zuverlässigste Methode
+            2. browser_cookie3 (Firefox, Chromium, Chrome, Brave, Edge)
+            3. YtDlpHelper (projektintern)
+            4. Konfigurierte Cookie-Datei (settings.cookie_file)
+
+        Die Datei wird atomar geschrieben (temp → rename) und mit chmod
+        0600 geschützt. Erfolgreiche Extraktionen werden für 5 Minuten
+        gecacht (_cookie_file_cache_ttl). Fehler werden für 60 Sekunden
+        negativ gecacht (_cookie_fail_cache_ttl), um wiederholte
+        fehlschlagende Extraktionen zu vermeiden.
+
+        Netscape-Flags werden korrekt gesetzt:
+            - __Secure-* → secure=TRUE, domain=.youtube.com
+            - __Host-*   → secure=TRUE, include_sub=FALSE, domain=youtube.com
+            - sonstige   → secure=FALSE, domain=.youtube.com
+
+        Args:
+            force_refresh: Cache umgehen und neu extrahieren.
+            max_retries: Maximale Anzahl Wiederholungen bei Extraktionsfehlern.
+            retry_delay: Basis-Wartezeit zwischen Retries in Sekunden
+                (exponentielles Backoff: 1×, 2×, 4× …).
+
+        Returns:
+            Pfad zur temporären Cookie-Datei oder None bei Fehlern.
+        """
+        from typing import Any
+
         import logging
         import os
         import shutil
-        import subprocess
         import tempfile
         import threading
         import time
@@ -56301,6 +57158,7 @@ class FFmpegManager:
         logger = logging.getLogger("dragon")
         debug_level = getattr(self, "debug_level", 0)
 
+        # ── Lazy-Init der Cache-Attribute ──────────────────────────────────
         if not hasattr(self, "_cookie_file_cache"):
             self._cookie_file_cache = None
             self._cookie_file_cache_time = 0.0
@@ -56313,6 +57171,7 @@ class FFmpegManager:
             self._cookie_last_error = None
             self._cookie_error_count = 0
 
+        # ── Logging-Helper ─────────────────────────────────────────────────
         def _log(msg: str, level: int = 3) -> None:
             if level <= debug_level:
                 logger.debug(f"[COOKIE] {msg}")
@@ -56326,37 +57185,48 @@ class FFmpegManager:
         def _err(msg: str) -> None:
             logger.error(f"[COOKIE] ❌ {msg}")
 
+        # ── Validierung des Cookie-Strings ─────────────────────────────────
         def _validate_cookie_string(cookie_str: str) -> bool:
-            """Prüft, ob der Cookie-String mindestens ein YouTube-relevantes Cookie enthält."""
+            """Prüft, ob der Cookie-String mindestens ein YouTube-relevantes
+            Cookie enthält."""
             if not cookie_str or len(cookie_str) < 20:
                 return False
-            required_patterns = [
+            required_patterns = (
                 "__Secure-",
                 "LOGIN_INFO",
                 "SAPISID",
                 "APISID",
                 "HSID",
-            ]
+            )
             return any(pattern in cookie_str for pattern in required_patterns)
 
+        # ── Sanitize einzelner Cookie-Felder ───────────────────────────────
+        def _sanitize_cookie_value(value: str) -> str:
+            """Entfernt Zeichen, die das Netscape-Format brechen würden."""
+            return (
+                value.replace("\t", " ")
+                .replace("\n", "")
+                .replace("\r", "")
+                .strip()
+            )
+
+        # ── Filterung auf YouTube-relevante Cookies ────────────────────────
         def _filter_youtube_cookies(
             cookie_str: str,
             max_cookies: int = 25,
         ) -> str:
             """Filtert den Cookie-String auf relevante YouTube-Cookies.
 
-            P11-5: Priorisierter Filter. SABR-relevante Cookies (__Secure-*PSID*)
-            werden ZUERST genommen; erst danach werden Restslots mit
-            sekundären Cookies aufgefüllt. Vorher: reines Prefix-Matching mit
-            max=15 → nutzlose __Secure-BUCKET/ROLLOUT/YENID verdrängten die
-            wichtigen __Secure-3PSIDTS/1PSIDTS → SABR-UNPLAYABLE.
+            Priorisierter Filter: SABR-/Auth-kritische Cookies
+            (__Secure-*PSID*) werden zuerst genommen; erst danach werden
+            Restslots mit sekundären Cookies aufgefüllt. Reines
+            Prefix-Matching mit max=15 würde sonst nützlose
+            __Secure-BUCKET/ROLLOUT/YENID die wichtigen
+            __Secure-3PSIDTS/1PSIDTS verdrängen → SABR-UNPLAYABLE.
             """
             if not cookie_str:
                 return ""
 
-            # Priorität: SABR-/Auth-kritische Cookies in exakter Reihenfolge.
-            # Reihenfolge zählt: wichtigste zuerst, damit sie nicht durch
-            # das max_cookies-Limit abgeschnitten werden.
             priority_names = (
                 "__Secure-3PSIDTS",
                 "__Secure-3PSID",
@@ -56376,7 +57246,6 @@ class FFmpegManager:
                 "LSID",
                 "SID",
             )
-            # Sekundär: nützlich, aber nicht kritisch — nur wenn Slots frei.
             secondary_prefixes = (
                 "PREF",
                 "VISITOR_INFO1_LIVE",
@@ -56404,14 +57273,15 @@ class FFmpegManager:
                     by_name[name] = pair
 
             filtered: list[str] = []
-            # Pass 1 — Priorität exakte Namen
+
+            # Pass 1: Priorität exakte Namen
             for name in priority_names:
                 if name in by_name:
                     filtered.append(by_name[name])
                     if len(filtered) >= max_cookies:
                         break
 
-            # Pass 2 — Sekundär mit Prefix-Match, Rest-Slots füllen
+            # Pass 2: Sekundär mit Prefix-Match, Rest-Slots füllen
             if len(filtered) < max_cookies:
                 for pair in pairs:
                     if "=" not in pair:
@@ -56430,7 +57300,6 @@ class FFmpegManager:
 
             result = "; ".join(filtered)
             if filtered:
-                # Diagnose: sind die wichtigsten SABR-Cookies drin?
                 has_3psidts = "__Secure-3PSIDTS" in by_name
                 has_1psidts = "__Secure-1PSIDTS" in by_name
                 _log(
@@ -56443,6 +57312,7 @@ class FFmpegManager:
                 )
             return result
 
+        # ── Validierung der Cookie-Datei ───────────────────────────────────
         def _validate_cookie_file(path: str) -> bool:
             """Prüft, ob die Datei ein gültiges Netscape-Cookie-Format hat."""
             if not path or not os.path.exists(path):
@@ -56450,9 +57320,7 @@ class FFmpegManager:
             try:
                 with open(path, encoding="utf-8") as f:
                     first_line = f.readline().strip()
-                    if not first_line.startswith(
-                        "# Netscape HTTP Cookie File",
-                    ):
+                    if not first_line.startswith("# Netscape HTTP Cookie File"):
                         return False
                     for line in f:
                         if line.strip() and not line.startswith("#"):
@@ -56463,11 +57331,22 @@ class FFmpegManager:
             except Exception:
                 return False
 
+        # ── Atomares Schreiben der Cookie-Datei ────────────────────────────
         def _write_cookie_file_atomic(
             cookie_str: str,
             method: str,
         ) -> str | None:
-            """Schreibt die Cookie-Datei atomar (temp-Datei → rename)."""
+            """Schreibt die Cookie-Datei atomar (temp-Datei → rename).
+
+            Berücksichtigt Netscape-Flags korrekt:
+                - __Secure-* → secure=TRUE, domain=.youtube.com
+                - __Host-*   → secure=TRUE, include_sub=FALSE, domain=youtube.com
+                - sonstige   → secure=FALSE, domain=.youtube.com
+
+            Ohne diese Flags lehnt FFmpeg die __Secure-Cookies ab – genau
+            die Cookies, die SABR-Streams brauchen. Die vorherige Version
+            schrieb pauschal secure=FALSE für alle Cookies.
+            """
             if not cookie_str:
                 return None
 
@@ -56480,11 +57359,15 @@ class FFmpegManager:
                 )
                 os.close(fd)
 
-                with open(temp_path, "w", encoding="utf-8") as f:
+                # newline="\n" erzwingt LF – Netscape-Format erwartet das.
+                with open(
+                    temp_path,
+                    "w",
+                    encoding="utf-8",
+                    newline="\n",
+                ) as f:
                     f.write("# Netscape HTTP Cookie File\n")
-                    f.write(
-                        "# This file was generated by Dragon Whisperer\n",
-                    )
+                    f.write("# This file was generated by Dragon Whisperer\n")
                     f.write(f"# Source: {method}\n")
                     f.write(
                         f"# Created: {time.strftime('%Y-%m-%d %H:%M:%S')}\n\n",
@@ -56496,25 +57379,51 @@ class FFmpegManager:
                         if "=" not in pair:
                             continue
                         name, value = pair.split("=", 1)
-                        if name and value:
-                            f.write(
-                                f".youtube.com\tTRUE\t/\tFALSE\t0\t{name}\t{value}\n",
-                            )
-                            written += 1
+                        name = name.strip()
+                        value = value.strip()
+                        if not name or not value:
+                            continue
+
+                        # __Secure- und __Host- Cookies MÜSSEN secure=TRUE haben.
+                        is_secure = name.startswith(
+                            "__Secure-",
+                        ) or name.startswith("__Host-")
+                        secure_field = "TRUE" if is_secure else "FALSE"
+
+                        # __Host- Cookies dürfen nur für exakte Domain gelten
+                        # (keine Subdomains) → include_sub=FALSE und domain
+                        # ohne führenden Punkt.
+                        if name.startswith("__Host-"):
+                            domain_field = "youtube.com"
+                            include_sub = "FALSE"
+                        else:
+                            domain_field = ".youtube.com"
+                            include_sub = "TRUE"
+
+                        safe_value = _sanitize_cookie_value(value)
+                        f.write(
+                            f"{domain_field}\t{include_sub}\t/\t"
+                            f"{secure_field}\t0\t{name}\t{safe_value}\n",
+                        )
+                        written += 1
 
                     if written == 0:
                         _warn("Keine verwertbaren Cookie-Paare gefunden")
                         os.unlink(temp_path)
                         return None
 
-                os.chmod(temp_path, 0o600)
+                # 0600 – nur der aktuelle User darf die Datei lesen.
+                try:
+                    os.chmod(temp_path, 0o600)
+                except OSError:
+                    # Windows kennt chmod nicht wirklich – ignorieren.
+                    pass
 
                 cache_dir = tempfile.gettempdir()
                 final_path = os.path.join(
                     cache_dir,
                     f"ffmpeg_cookies_{uuid.uuid4().hex[:8]}.txt",
                 )
-
                 os.replace(temp_path, final_path)
 
                 _log(
@@ -56530,11 +57439,262 @@ class FFmpegManager:
                         os.unlink(temp_path)
                 return None
 
+        # ── Aufräumen alter Temp-Dateien ───────────────────────────────────
+        def _cleanup_stale_cookie_files() -> None:
+            """Löscht ffmpeg_cookies_*-Dateien, die älter als 24h sind.
+
+            Verhindert, dass sich bei häufigen Läufen Temp-Dateien im
+            System-Temp-Verzeichnis ansammeln. Fehler werden still
+            geschluckt – Cleanup darf nie den eigentlichen Flow stören.
+            """
+            try:
+                cache_dir = tempfile.gettempdir()
+                now_ts = time.time()
+                max_age = 86400  # 24h
+                for fname in os.listdir(cache_dir):
+                    if not fname.startswith("ffmpeg_cookies_"):
+                        continue
+                    if not fname.endswith(".txt"):
+                        continue
+                    fpath = os.path.join(cache_dir, fname)
+                    try:
+                        if now_ts - os.path.getmtime(fpath) > max_age:
+                            os.unlink(fpath)
+                            _log(f"🧹 Alte Cookie-Datei gelöscht: {fpath}", 4)
+                    except OSError:
+                        pass
+            except Exception:
+                pass
+
+        # ── Extraktion via yt-dlp Python-API ───────────────────────────────
+        def _extract_via_ytdlp_api(browser: str) -> str | None:
+            """Extrahiert Cookies über die yt-dlp Python-API.
+
+            Wichtig: Der CLI-Flag --cookies ist read-only in yt-dlp. Nur
+            über die Python-API (YoutubeDL.cookiejar.save) lassen sich
+            Cookies exportieren. Die vorherige Version nutzte --cookies
+            zum Schreiben – das konnte nie funktionieren.
+
+            Timeout: 30s (die CLI-Version mit timeout=2 lief immer in
+            TimeoutExpired, weil Browser-Cookie-Extraktion 3–15s dauert).
+            """
+            temp_cookie_file = None
+            try:
+                from yt_dlp import YoutubeDL
+
+                fd, temp_cookie_file = tempfile.mkstemp(
+                    suffix=".txt",
+                    prefix="yt_cookies_",
+                    text=True,
+                )
+                os.close(fd)
+
+                ydl_opts: dict[str, Any] = {
+                    "cookiesfrombrowser": (browser,),
+                    "quiet": True,
+                    "no_warnings": True,
+                    "skip_download": True,
+                }
+                if getattr(self, "_proxy_enabled", False) and getattr(
+                    self,
+                    "_proxy_url",
+                    "",
+                ):
+                    ydl_opts["proxy"] = self._proxy_url
+
+                with YoutubeDL(ydl_opts) as ydl:
+                    ydl.cookiejar.save(
+                        temp_cookie_file,
+                        ignore_discard=True,
+                        ignore_expires=True,
+                    )
+
+                if (
+                    not os.path.exists(temp_cookie_file)
+                    or os.path.getsize(temp_cookie_file) == 0
+                ):
+                    _warn("yt-dlp API lieferte leere Cookie-Datei")
+                    return None
+
+                with open(temp_cookie_file, encoding="utf-8") as f:
+                    lines = f.readlines()
+
+                cookies = []
+                for line in lines:
+                    if line.startswith("#") or not line.strip():
+                        continue
+                    parts = line.strip().split("\t")
+                    if len(parts) >= 7:
+                        cookies.append(f"{parts[5]}={parts[6]}")
+
+                if cookies:
+                    _log(
+                        f"✅ yt-dlp API ({browser}) lieferte "
+                        f"{len(cookies)} Cookies",
+                    )
+                    return "; ".join(cookies)
+
+                _warn("yt-dlp API: keine verwertbaren Cookies in Datei")
+                return None
+
+            except ImportError:
+                _log("⚠️ yt-dlp nicht importierbar")
+                return None
+            except Exception as e:
+                _log(f"⚠️ yt-dlp API Extraktion fehlgeschlagen: {e}")
+                return None
+            finally:
+                if temp_cookie_file and os.path.exists(temp_cookie_file):
+                    with contextlib.suppress(Exception):
+                        os.unlink(temp_cookie_file)
+
+        # ── Extraktion via browser_cookie3 ─────────────────────────────────
+        def _extract_via_browser_cookie3() -> tuple[str | None, str | None]:
+            """Extrahiert Cookies via browser_cookie3 aus allen Browsern.
+
+            Returns:
+                (cookie_str, method) – cookie_str ist None bei Fehler,
+                method ist z.B. "browser-cookie3 (firefox)".
+            """
+            try:
+                import browser_cookie3
+            except ImportError:
+                _log("⚠️ browser_cookie3 nicht installiert")
+                return None, None
+            except Exception as e:
+                _log(f"⚠️ browser_cookie3 Import-Fehler: {e}")
+                return None, None
+
+            browsers = ("firefox", "chromium", "chrome", "brave", "edge")
+            for b in browsers:
+                try:
+                    func = getattr(browser_cookie3, b, None)
+                    if func is None:
+                        continue
+                    cj = func(domain_name=".youtube.com")
+                    cookies = []
+                    for c in cj:
+                        domain_ok = (
+                            c.domain.endswith(".youtube.com")
+                            or c.domain == "youtube.com"
+                        )
+                        if not domain_ok:
+                            continue
+                        # Abgelaufene Cookies überspringen
+                        if (
+                            c.expires is not None
+                            and c.expires != 0
+                            and c.expires <= time.time()
+                        ):
+                            continue
+                        if c.name and c.value:
+                            cookies.append(f"{c.name}={c.value}")
+                    if cookies:
+                        _log(
+                            f"✅ browser-cookie3 ({b}) lieferte "
+                            f"{len(cookies)} Cookies",
+                        )
+                        return "; ".join(cookies), f"browser-cookie3 ({b})"
+                except Exception as e:
+                    _log(f"⚠️ browser-cookie3 ({b}) fehlgeschlagen: {e}")
+                    continue
+            return None, None
+
+        # ── Extraktion via YtDlpHelper ─────────────────────────────────────
+        def _extract_via_ytdlp_helper(
+            force_refresh_inner: bool,
+        ) -> str | None:
+            """Extrahiert Cookies via projektinternen YtDlpHelper."""
+            try:
+                from YtDlpHelper import YtDlpHelper
+
+                cookie_str = YtDlpHelper.get_cookies_string(
+                    browser=getattr(self, "_cookies_browser", "firefox"),
+                    use_cache=True,
+                    force_refresh=force_refresh_inner,
+                )
+                if cookie_str:
+                    _log(
+                        f"✅ YtDlpHelper lieferte Cookies "
+                        f"(Länge: {len(cookie_str)})",
+                    )
+                    return cookie_str
+                return None
+            except ImportError:
+                _log("⚠️ YtDlpHelper nicht importierbar")
+                return None
+            except Exception as e:
+                _log(f"⚠️ YtDlpHelper fehlgeschlagen: {e}")
+                return None
+
+        # ── Extraktion aus konfigurierter Datei ────────────────────────────
+        def _extract_via_config_file() -> str | None:
+            """Extrahiert Cookies aus der in settings.cookie_file
+            konfigurierten Datei (Netscape-Format)."""
+            try:
+                config_file = (
+                    getattr(self.settings, "cookie_file", "")
+                    if hasattr(self, "settings")
+                    else ""
+                )
+                if (
+                    not config_file
+                    or not os.path.exists(config_file)
+                    or os.path.getsize(config_file) == 0
+                ):
+                    return None
+
+                with open(config_file, encoding="utf-8") as f:
+                    lines = f.readlines()
+
+                cookies = []
+                for line in lines:
+                    if line.startswith("#") or not line.strip():
+                        continue
+                    parts = line.strip().split("\t")
+                    if len(parts) >= 7:
+                        cookies.append(f"{parts[5]}={parts[6]}")
+
+                if cookies:
+                    _log(
+                        f"✅ Konfigurierte Cookie-Datei lieferte "
+                        f"{len(cookies)} Cookies",
+                    )
+                    return "; ".join(cookies)
+                return None
+            except Exception as e:
+                _log(f"⚠️ Konfigurierte Cookie-Datei fehlgeschlagen: {e}")
+                return None
+
+        # ── Hauptlogik ─────────────────────────────────────────────────────
         now = time.monotonic()
 
-        # Session 8 - Cookie-Refresh: File-mtime-TTL gegen rotierte Cookies.
+        # Einmaliges Aufräumen alter Temp-Dateien
+        _cleanup_stale_cookie_files()
+
+        # Negativ-Cache prüfen (und ggf. zurücksetzen)
+        with self._cookie_file_cache_lock:
+            if (
+                self._cookie_fail_cache
+                and (now - self._cookie_fail_cache_time)
+                < self._cookie_fail_cache_ttl
+            ):
+                _log("⛔ Negativ-Cache aktiv – überspringe Extraktion")
+                return None
+            # Abgelaufenen Negativ-Cache zurücksetzen – vorher nie passiert,
+            # was zu einem dauerhaft gesetzten Flag führen konnte, wenn die
+            # TTL knapp abgelaufen war.
+            if (
+                self._cookie_fail_cache
+                and (now - self._cookie_fail_cache_time)
+                >= self._cookie_fail_cache_ttl
+            ):
+                self._cookie_fail_cache = False
+
+        # Session 8 – Cookie-Refresh: File-mtime-TTL gegen rotierte Cookies.
         _cookie_max_age = self._get_cookie_file_max_age()
 
+        # Positiv-Cache prüfen (mit mtime-Alterung)
         if not force_refresh:
             with self._cookie_file_cache_lock:
                 if self._cookie_file_cache is not None:
@@ -56564,6 +57724,7 @@ class FFmpegManager:
                             3,
                         )
                         self._cookie_file_cache = None
+
                 if (
                     self._cookie_file_cache is not None
                     and (now - self._cookie_file_cache_time)
@@ -56580,215 +57741,55 @@ class FFmpegManager:
                     )
                     self._cookie_file_cache = None
 
-                if (
-                    self._cookie_fail_cache
-                    and (now - self._cookie_fail_cache_time)
-                    < self._cookie_fail_cache_ttl
-                ):
-                    _log("⛔ Negativ-Cache aktiv – überspringe Extraktion")
-                    return None
-
-        cookie_str = None
-        extraction_method = None
-        last_error = None
+        # ── Extraktionsversuche ────────────────────────────────────────────
+        cookie_str: str | None = None
+        extraction_method: str | None = None
+        last_error: Exception | None = None
 
         for attempt in range(max_retries + 1):
-            if attempt > 0 and attempt > 1:
+            # Exponentielles Backoff vor jedem Retry (auch vor dem ersten).
+            # Vorherige Version hatte `attempt > 0 and attempt > 1` – dadurch
+            # lief der erste Retry ohne Pause, obwohl genau eine Pause bei
+            # transienten Fehlern (Firefox-DB gelockt) nötig wäre.
+            if attempt > 0:
                 delay = retry_delay * (2 ** (attempt - 1))
-                _log(
-                    f"⏳ Warte {delay:.1f}s vor Retry {attempt}/{max_retries}",
-                )
+                _log(f"⏳ Warte {delay:.1f}s vor Retry {attempt}/{max_retries}")
                 time.sleep(delay)
 
             _log(f"🔍 Extraktionsversuch {attempt + 1}/{max_retries + 1}")
 
-            if cookie_str is None and shutil.which("yt-dlp"):
-                try:
-                    browser = getattr(
-                        self,
-                        "_cookies_browser",
-                        "firefox",
-                    )
-                    if (
-                        hasattr(self, "settings")
-                        and self.settings is not None
-                        and hasattr(self.settings, "cookies_browser")
-                    ):
-                        browser = self.settings.cookies_browser
-
-                    fd, temp_cookie_file = tempfile.mkstemp(
-                        suffix=".txt",
-                        prefix="yt_cookies_",
-                        text=True,
-                    )
-                    os.close(fd)
-
-                    cmd = [
-                        "yt-dlp",
-                        "--cookies-from-browser",
-                        browser,
-                        "--cookies",
-                        temp_cookie_file,
-                        "--no-warnings",
-                        "--quiet",
-                        "https://www.youtube.com",
-                    ]
-
-                    if getattr(self, "_proxy_enabled", False) and getattr(
-                        self,
-                        "_proxy_url",
-                        "",
-                    ):
-                        cmd.extend(["--proxy", self._proxy_url])
-
-                    result = subprocess.run(
-                        cmd,
-                        capture_output=True,
-                        timeout=2,
-                        check=False,
-                    )
-
-                    if (
-                        result.returncode == 0
-                        and os.path.exists(temp_cookie_file)
-                        and os.path.getsize(temp_cookie_file) > 0
-                    ):
-                        with open(
-                            temp_cookie_file,
-                            encoding="utf-8",
-                        ) as f:
-                            lines = f.readlines()
-                        cookies = []
-                        for line in lines:
-                            if line.startswith("#") or not line.strip():
-                                continue
-                            parts = line.strip().split("\t")
-                            if len(parts) >= 7:
-                                cookies.append(f"{parts[5]}={parts[6]}")
-                        if cookies:
-                            cookie_str = "; ".join(cookies)
-                            extraction_method = f"yt-dlp ({browser})"
-                            _log(
-                                f"✅ yt-dlp lieferte {len(cookies)} Cookies",
-                            )
-                        else:
-                            _warn("yt-dlp lieferte leere Cookie-Datei")
-
-                    if os.path.exists(temp_cookie_file):
-                        with contextlib.suppress(Exception):
-                            os.unlink(temp_cookie_file)
-
-                except Exception as e:
-                    last_error = e
-                    _log(f"⚠️ yt-dlp Extraktion fehlgeschlagen: {e}")
-
+            # Methode 1: yt-dlp Python-API (zuverlässigste)
             if cookie_str is None:
-                try:
-                    import browser_cookie3
+                browser = getattr(self, "_cookies_browser", "firefox")
+                if (
+                    hasattr(self, "settings")
+                    and self.settings is not None
+                    and hasattr(self.settings, "cookies_browser")
+                ):
+                    browser = self.settings.cookies_browser
+                cookie_str = _extract_via_ytdlp_api(browser)
+                if cookie_str:
+                    extraction_method = f"yt-dlp API ({browser})"
 
-                    browsers = [
-                        "firefox",
-                        "chromium",
-                        "chrome",
-                        "brave",
-                        "edge",
-                    ]
-                    for b in browsers:
-                        try:
-                            func = getattr(browser_cookie3, b, None)
-                            if func is None:
-                                continue
-                            cj = func(domain_name=".youtube.com")
-                            cookies = []
-                            for c in cj:
-                                if (
-                                    c.domain.endswith(".youtube.com")
-                                    or c.domain == "youtube.com"
-                                ):
-                                    if (
-                                        c.expires is None
-                                        or c.expires == 0
-                                        or c.expires > time.time()
-                                    ):
-                                        cookies.append(
-                                            f"{c.name}={c.value}",
-                                        )
-                            if cookies:
-                                cookie_str = "; ".join(cookies)
-                                extraction_method = f"browser-cookie3 ({b})"
-                                _log(
-                                    f"✅ browser-cookie3 ({b}) "
-                                    f"lieferte {len(cookies)} Cookies",
-                                )
-                                break
-                        except Exception as e:
-                            _log(
-                                f"⚠️ browser-cookie3 ({b}) fehlgeschlagen: {e}",
-                            )
-                except ImportError:
-                    _log("⚠️ browser-cookie3 nicht installiert")
-                except Exception as e:
-                    last_error = e
-                    _log(f"⚠️ browser-cookie3 Fehler: {e}")
-
+            # Methode 2: browser_cookie3
             if cookie_str is None:
-                try:
-                    from YtDlpHelper import YtDlpHelper
+                cookie_str, method = _extract_via_browser_cookie3()
+                if cookie_str:
+                    extraction_method = method
 
-                    cookie_str = YtDlpHelper.get_cookies_string(
-                        browser=getattr(
-                            self,
-                            "_cookies_browser",
-                            "firefox",
-                        ),
-                        use_cache=True,
-                        force_refresh=force_refresh or attempt > 0,
-                    )
-                    if cookie_str:
-                        extraction_method = "YtDlpHelper"
-                        _log(
-                            f"✅ YtDlpHelper lieferte Cookies "
-                            f"(Länge: {len(cookie_str)})",
-                        )
-                except ImportError:
-                    _log("⚠️ YtDlpHelper nicht importierbar")
-                except Exception as e:
-                    last_error = e
-                    _log(f"⚠️ YtDlpHelper fehlgeschlagen: {e}")
-
+            # Methode 3: YtDlpHelper (projektintern)
             if cookie_str is None:
-                try:
-                    config_file = (
-                        getattr(self.settings, "cookie_file", "")
-                        if hasattr(self, "settings")
-                        else ""
-                    )
-                    if (
-                        config_file
-                        and os.path.exists(config_file)
-                        and os.path.getsize(config_file) > 0
-                    ):
-                        with open(config_file, encoding="utf-8") as f:
-                            lines = f.readlines()
-                        cookies = []
-                        for line in lines:
-                            if line.startswith("#") or not line.strip():
-                                continue
-                            parts = line.strip().split("\t")
-                            if len(parts) >= 7:
-                                cookies.append(f"{parts[5]}={parts[6]}")
-                        if cookies:
-                            cookie_str = "; ".join(cookies)
-                            extraction_method = f"config_file ({config_file})"
-                            _log(
-                                f"✅ Konfigurierte Cookie-Datei "
-                                f"lieferte {len(cookies)} Cookies",
-                            )
-                except Exception as e:
-                    last_error = e
-                    _log(
-                        f"⚠️ Konfigurierte Cookie-Datei fehlgeschlagen: {e}",
-                    )
+                cookie_str = _extract_via_ytdlp_helper(
+                    force_refresh_inner=force_refresh or attempt > 0,
+                )
+                if cookie_str:
+                    extraction_method = "YtDlpHelper"
+
+            # Methode 4: Config-Datei
+            if cookie_str is None:
+                cookie_str = _extract_via_config_file()
+                if cookie_str:
+                    extraction_method = "config_file"
 
             if cookie_str:
                 break
@@ -56805,6 +57806,7 @@ class FFmpegManager:
             )
             return None
 
+        # ── Filterung und Validierung ──────────────────────────────────────
         filtered_cookie_str = _filter_youtube_cookies(cookie_str)
         if not filtered_cookie_str:
             _warn("Keine YouTube-relevanten Cookies gefunden")
@@ -56814,14 +57816,13 @@ class FFmpegManager:
             return None
 
         if not _validate_cookie_string(filtered_cookie_str):
-            _warn(
-                "Cookie-String enthält keine gültigen YouTube-Cookies",
-            )
+            _warn("Cookie-String enthält keine gültigen YouTube-Cookies")
             with self._cookie_file_cache_lock:
                 self._cookie_fail_cache = True
                 self._cookie_fail_cache_time = time.monotonic()
             return None
 
+        # ── Schreiben ──────────────────────────────────────────────────────
         final_path = _write_cookie_file_atomic(
             filtered_cookie_str,
             extraction_method or "unknown",
@@ -56842,6 +57843,7 @@ class FFmpegManager:
                 self._cookie_fail_cache_time = time.monotonic()
             return None
 
+        # ── Cache aktualisieren ────────────────────────────────────────────
         with self._cookie_file_cache_lock:
             self._cookie_file_cache = final_path
             self._cookie_file_cache_time = time.monotonic()
@@ -56851,7 +57853,8 @@ class FFmpegManager:
         self._register_cookie_cleanup(final_path)
 
         _info(
-            f"✅ Cookie-Datei bereit: {final_path} (Methode: {extraction_method})",
+            f"✅ Cookie-Datei bereit: {final_path} "
+            f"(Methode: {extraction_method})",
         )
         return final_path
 
@@ -56929,6 +57932,7 @@ class FFmpegManager:
         except (OSError, PermissionError) as e:
             logger.warning(f"Konnte bereinigte Cookie-Datei nicht schreiben: {e}")
 
+    # PATCH DEAD-CODE-CANDIDATE: Duplikat von nested _validate_cookie_string (L56372). Kein Aufrufer.
     def _validate_cookie_string(self, cookie_str: str) -> bool:
         """Prüft, ob der Cookie-String mindestens ein YouTube-relevantes Cookie enthält."""
         if not cookie_str or len(cookie_str) < 20:
@@ -57770,6 +58774,25 @@ class FFmpegManager:
         import time
 
         logger = logging.getLogger("dragon")
+        logger.error(
+            f"[DIAG-FM-REGISTER] register_process AUFGERUFEN: "
+            f"self={type(self).__name__}({id(self)}), "
+            f"has_ap={hasattr(self, 'audio_processor')}, "
+            f"has_underscore_ap={hasattr(self, '_audio_processor')}, "
+            f"has_gui={hasattr(self, 'gui')}, "
+            f"has_controller={hasattr(self, 'controller')}"
+        )
+        try:
+            import traceback as _tb
+            _tb_stack = _tb.format_stack()[-12:]
+            logger.error(
+                "[DIAG-FM-REGISTER] Stacktrace (letzte 12 Frames):\n"
+                + "".join(_tb_stack)
+            )
+        except Exception as _tb_e:
+            logger.error(
+                f"[DIAG-FM-REGISTER] Stacktrace-Fehler: {_tb_e}"
+            )
         debug_level = getattr(self, "debug_level", 0)
         start_time = time.monotonic()
         call_id = f"register-{int(time.time() * 1000)}-{id(self)}"
@@ -57778,7 +58801,7 @@ class FFmpegManager:
         logger.debug("🔥🔥🔥 register_process V5.0 – ZENTRALE REGISTRIERUNG! 🔥🔥🔥")
         logger.critical(f"   • CALL-ID:      {call_id}")
         logger.critical(f"   • PROCESS_ID:   {process_id}")
-        logger.critical(f"   • PID:          {process.pid if process else 'None'}")
+        logger.critical(f"   • PID:          {getattr(process, 'pid', None) if process else 'None'}")  # PATCH TEST-GUARD-PID-ACCESS
         logger.critical(f"   • PIPE_MODE:    {pipe_mode}")
         logger.critical(f"   • IS_LIVE:      {is_live}")
         logger.critical(f"   • URL:          {url[:100]}...")
@@ -58009,6 +59032,49 @@ class FFmpegManager:
                                 f"(Name: {_pinfo_rt.name})",
                             )
 
+                    # ▼▼▼ [FIX-v9] Dispatcher-Selbstheilung ▼▼▼
+                    try:
+                        _ap_disp_before = getattr(ap, "_dispatcher", None)
+                        _ap_disp_thread = getattr(ap, "_dispatcher_thread", None)
+                        _ap_disp_started = getattr(ap, "_dispatcher_started", None)
+                        _ap_disp_queue_attr = getattr(ap, "_raw_audio_queue", None)
+                        _log(
+                            1,
+                            f"[FIX-v9] VOR register-Selbstheilung: "
+                            f"ap={id(ap) if ap else None}, "
+                            f"_dispatcher={_ap_disp_before is not None}, "
+                            f"_dispatcher_thread={_ap_disp_thread is not None and _ap_disp_thread.is_alive() if _ap_disp_thread else False}, "
+                            f"_dispatcher_started={_ap_disp_started}, "
+                            f"_raw_audio_queue={_ap_disp_queue_attr is not None}, "
+                            f"pinfo.read_queue={id(pinfo.read_queue) if pinfo.read_queue else None}"
+                        )
+                        if _ap_disp_before is None:
+                            _log(2, "[FIX-v9] _dispatcher=None → versuche _start_dispatcher()")
+                            _sd = getattr(ap, "_start_dispatcher", None)
+                            if callable(_sd):
+                                try:
+                                    _sd_result = _sd()
+                                    _log(1, f"[FIX-v9] _start_dispatcher() Ergebnis: {_sd_result}")
+                                except Exception as _sd_exc:
+                                    _log(1, f"[FIX-v9] _start_dispatcher() Exception: {_sd_exc}")
+                            else:
+                                _log(1, "[FIX-v9] _start_dispatcher ist nicht callable")
+                            import time as _t_v9
+                            # [FIX-v11] Wartezeit reduziert: 50 → 5 Iterationen (500ms)
+                            #   Die Selbstheilung in register_process wartete 5s,
+                            #   obwohl der Dispatcher-Thread bereits läuft. Das
+                            #   führte zu 5s Registrierungs-Delay. Jetzt 500ms.
+                            for _waited in range(5):
+                                if getattr(ap, "_dispatcher", None) is not None:
+                                    _log(1, f"[FIX-v11] _dispatcher nach {_waited*100}ms gesetzt")
+                                    break
+                                _t_v9.sleep(0.1)
+                            _after = getattr(ap, "_dispatcher", None)
+                            _log(1, f"[FIX-v9] NACH Wartezeit: _dispatcher={_after is not None}")
+                    except Exception as _fix9_e:
+                        _log(1, f"[FIX-v9] Selbstheilung-Fehler: {_fix9_e}")
+                    # ▲▲▲ ENDE FIX-v9 ▲▲▲
+
                     if hasattr(ap, "_dispatcher") and ap._dispatcher is not None:
                         dispatcher = ap._dispatcher
                         if hasattr(dispatcher, "_queue"):
@@ -58059,6 +59125,43 @@ class FFmpegManager:
                             _log(3, "✅ dispatcher._queue nachgesetzt")
                             queue_connected = True
 
+                    # ▼▼▼ [FIX-v10] Queue-Fallback Thread-basiert ▼▼▼
+                    #   Der Dispatcher ist in neueren Versionen
+                    #   thread-basiert (_dispatcher_thread + _raw_audio_queue),
+                    #   ohne separates _dispatcher-Objekt. register_process
+                    #   erkennt das nicht → queue_connected bleibt False.
+                    #   Fix: Wenn Dispatcher-Thread lebt und
+                    #   _raw_audio_queue == pinfo.read_queue, ist die
+                    #   Verbindung logisch korrekt.
+                    if not queue_connected:
+                        try:
+                            _disp_thread = getattr(ap, "_dispatcher_thread", None)
+                            _raw_q = getattr(ap, "_raw_audio_queue", None)
+                            _dispatcher_started = bool(getattr(ap, "_dispatcher_started", False))
+                            _disp_thread_alive = (
+                                _disp_thread is not None
+                                and getattr(_disp_thread, "is_alive", lambda: False)()
+                            )
+                            _raw_q_matches = _raw_q is pinfo.read_queue
+                            _log(
+                                1,
+                                f"[FIX-v10] Queue-Fallback-Check: "
+                                f"dispatcher_started={_dispatcher_started}, "
+                                f"thread_alive={_disp_thread_alive}, "
+                                f"raw_q_matches={_raw_q_matches}, "
+                                f"raw_q={'None' if _raw_q is None else str(id(_raw_q))}, "
+                                f"read_q={id(pinfo.read_queue)}"
+                            )
+                            if _dispatcher_started and _disp_thread_alive and _raw_q_matches:
+                                queue_connected = True
+                                _log(
+                                    1,
+                                    "[FIX-v10] ✅ queue_connected=True via Thread-Fallback "
+                                    "(Dispatcher-Thread lebt, raw_queue == read_queue)"
+                                )
+                        except Exception as _e10:
+                            _log(1, f"[FIX-v10] Fallback-Fehler: {_e10}")
+                    # ▲▲▲ ENDE FIX-v10 ▲▲▲
                     if not queue_connected:
                         if hasattr(ap, "_pending_queue"):
                             ap._pending_queue = pinfo.read_queue
@@ -60517,7 +61620,7 @@ class FFmpegManager:
         pinfo.read_thread = None
         pinfo.read_queue = None
         pinfo.read_stop = None
-        pinfo.read_buffer = b""
+        pinfo.read_buffer = bytearray()  # [FIX-v14] war b""
 
         if DEBUG_LEVEL >= 3:
             log_debug("ffmpeg", "_stop_read_thread done for %s", process_id)
@@ -60954,7 +62057,7 @@ class FFmpegManager:
         if pinfo.read_buffer:
             collected.append(pinfo.read_buffer)
             remaining -= len(pinfo.read_buffer)
-            pinfo.read_buffer = b""
+            pinfo.read_buffer = bytearray()  # [FIX-v14] war b""
             if DEBUG_LEVEL >= 4:
                 log_debug(
                     "ffmpeg",
@@ -61743,6 +62846,7 @@ class FFmpegManager:
     # Methode bleibt vorerst erhalten, wird in S18 entfernt.
     # Nicht reaktivieren – aktive Alternative in den aktiven Pfaden.
     # ────────────────────────────────────────────────────────────────
+    # PATCH DEAD-CODE-CANDIDATE: Kein Aufrufer gefunden (2026-10-13). Prüfen ob entfernen oder reaktivieren.
     def _build_yt_dlp_pipe_command(
         self,
         video_url: str,
@@ -62342,28 +63446,40 @@ class FFmpegManager:
         else:
             threads = 2
 
+        # [FIX-v27b] +nobuffer (sofortiger Exit bei MPEG-TS-Pipe) entfernt,
+        #   +discardcorrupt entfernt (verwirft Frames bei Wallclock-Timestamps),
+        #   probesize/analyzeduration auf 5M erhöht (Format-Erkennung).
+        # [FIX-v29] Kleine probesize/analyzeduration für schnellen Start.
+        #   -probesize 5M blockierte ffmpeg bei langsamen yt-dlp-Streams
+        #   (5MB = ~50s bei 100 kB/s) → Reader bekam 60s keine Daten.
+        #   -analyzeduration 100k = 100ms, -probesize 32k = 32kB.
+        #   +genpts entfernt (MPEG-TS hat eigene PTS → Kollision).
+        # [FIX-v35] probesize/analyzeduration auf 10M erhöht.
+        #   YouTube/TikTok HLS-Streams haben separate Audio-Streams, die
+        #   mit 32k/100k nicht analysiert werden können → "0 channels".
+        #   10M gibt FFmpeg genug Daten, um den Audio-Stream zu erkennen.
         if is_live or profile in ("realtime", "low_latency"):
             bufsize = "1024k"
-            analyzeduration = "2M"
-            probesize = "1M"
-            extra_flags = "+genpts+discardcorrupt+fastseek+nobuffer"
-            mode_label = "Live/Low-Latency"
+            analyzeduration = "10M"
+            probesize = "10M"
+            extra_flags = "+fastseek"
+            mode_label = "Live/Low-Latency [FIX-v35]"
         else:
             bufsize = bufsize_default
-            analyzeduration = "2M"
-            probesize = "1M"
-            extra_flags = "+genpts+discardcorrupt+fastseek"
-            mode_label = "VOD/Pipe"
+            analyzeduration = "10M"
+            probesize = "10M"
+            extra_flags = "+fastseek"
+            mode_label = "VOD/Pipe [FIX-v35]"
 
-        if _debug_level >= 3:
-            logger.debug(
-                "[PIPE-CMD] 🎬 Modus: %s (analyzeduration=%s, probesize=%s)",
-                mode_label,
-                analyzeduration,
-                probesize,
-            )
+        # [FIX-v35] Diagnose: zeige die tatsächlichen Analyse-Werte (immer)
+        logger.info(
+            "[PIPE-CMD] 🎬 Modus: %s (analyzeduration=%s, probesize=%s)",
+            mode_label,
+            analyzeduration,
+            probesize,
+        )
 
-        log_level = "info" if _debug_level >= 3 else "warning"
+        log_level = "info"  # [FIX-v29] immer info (Diagnose)
         cmd: list[str] = [
             "ffmpeg",
             "-hide_banner",
@@ -62446,7 +63562,11 @@ class FFmpegManager:
             ]
         )
 
-        if is_live:
+        # [FIX-v27] -use_wallclock_as_timestamps 1 ENTFERNT bei pipe:0
+        #   yt-dlp liefert MPEG-TS mit eigenen Timestamps. Wallclock würde
+        #   diese überschreiben → Frames passen nicht mehr → Crash.
+        #   (Falls du es zurückbrauchst: nur bei nicht-pipe Input setzen)
+        if False and is_live:
             cmd.extend(["-use_wallclock_as_timestamps", "1"])
 
         if _force_fmt_valid:
@@ -62464,6 +63584,15 @@ class FFmpegManager:
                 _effective_force_fmt,
             )
 
+        # [FIX-v35] -probesize/-analyzeduration müssen VOR -i stehen
+        #   (FFmpeg-Input-Optionen). Sind sie bereits gesetzt? Wenn nicht,
+        #   hier einfügen (Sicherheitsnetz).
+        _has_probesize = any(p == "-probesize" for p in cmd)
+        _has_analyzeduration = any(p == "-analyzeduration" for p in cmd)
+        if not _has_probesize:
+            cmd.extend(["-probesize", probesize])
+        if not _has_analyzeduration:
+            cmd.extend(["-analyzeduration", analyzeduration])
         cmd.extend(["-i", "pipe:0"])
         audio_filter: str | None = None
 
@@ -62895,6 +64024,11 @@ class AppSettings:
     cookies_notice_shown: bool = False
     cookies_browser: str = "firefox"
     translate_active: bool = True
+
+    # [FIX-v37a] Mikrofon-Einstellungen
+    audio_input_device: str = ""       # Name des bevorzugten Mikrofons
+    mic_chunk_seconds: float = 5.0     # Chunk-Größe für Mikrofon
+    mic_vad_enabled: bool = False      # Voice Activity Detection
 
     @staticmethod
     def _read_json_safe(
@@ -66680,6 +67814,8 @@ class ExportManager:
                 "export_date": datetime.now(UTC).isoformat(),
                 "total_segments": len(transcript_data),
                 "version": "4.1.3",
+                # PATCH P7-P1-1b: video_title fuer Kreislauf-Persistenz
+                "video_title": getattr(self, "stream_title", "") or "",
             },
             "transcripts": [
                 {
@@ -67819,17 +68955,22 @@ def _fetch_ollama_model_names(host: str, timeout: float = 2.0):
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
             data = json.loads(resp.read().decode("utf-8"))
         models = data.get("models") or []
-        return [m.get("name", "") for m in models if m.get("name")]
+        # PATCH P6-P2r-2: alphabetisch sortiert
+        return sorted([m.get("name", "") for m in models if m.get("name")])
     except Exception:
         return None
 
 
 _SUMMARIZE_MODEL_PRIORITY = (
-    "qwen2.5:14b-instruct-q3_K_M",  # PATCH A0: q3_K_M in Priority
+    # P9-P1-1a: 7b-Varianten zuerst (8 GB VRAM-safe, schneller)
+    "qwen2.5:7b-instruct-q5_K_M",
+    "qwen2.5:7b-instruct-q4_K_M",
+    # P9-P1-1c: "qwen2.5:7b" entfernt (nicht installiert, bare Name existiert nicht)
     "llama3.1:8b",
     "llama3.1:latest",
+    # P9-P1-1a: 14b-q3 als Fallback (zu langsam fuer Tests, q3 reduziert Kontext)
+    "qwen2.5:14b-instruct-q3_K_M",
     "qwen2.5:14b",
-    "qwen2.5:7b",
     "mistral:latest",
     "gemma2:9b",
     "llama3.2:3b",
@@ -67839,6 +68980,1112 @@ _SUMMARIZE_MODEL_PRIORITY = (
 _SUMMARIZE_EXCLUDE_HINTS = (
     "coder", "embed", "vision", "llava", "bakllava",
 )
+
+
+# PATCH P6-P1-1: embedded model-registry (single-file)
+# Metadaten pro Ollama-Modell: Familie, Größe, Sprachen, VRAM-Schätzung.
+# Neue Modelle hier ergänzen; unbekannte fallen auf Ollama-API-Infos zurück.
+_DEFAULT_OLLAMA_HOST = "http://127.0.0.1:11434"
+
+_MODEL_METADATA: dict[str, dict] = {
+    "qwen2.5:14b": {
+        "family": "qwen2", "params_b": 14, "quant": "q4_K_M",
+        "context_length": 32768,
+        "languages": ("ko", "de", "en", "zh", "ja"),
+        "strengths": ("korean_summary", "long_context"),
+        "vram_estimate_gb": 7.4,  # P6-P2i-2: gemessen 7.4
+        "deprecated": False,
+        "replaced_by": "qwen2.5:14b-instruct-q3_K_M",
+    },
+    "qwen2.5:14b-instruct-q3_K_M": {
+        "family": "qwen2", "params_b": 14, "quant": "q3_K_M",
+        "context_length": 32768,
+        "languages": ("ko", "de", "en", "zh", "ja"),
+        "strengths": ("korean_summary", "long_context", "vram_friendly"),
+        "vram_estimate_gb": 7.5,  # P6-P2i-2: gemessen 7.47
+        "deprecated": False,
+    },
+    "qwen2.5:7b-instruct-q5_K_M": {
+        "family": "qwen2", "params_b": 7, "quant": "q5_K_M",
+        "context_length": 32768,
+        "languages": ("ko", "de", "en", "zh", "ja"),
+        "strengths": ("korean_summary", "vram_friendly"),
+        "vram_estimate_gb": 5.9,  # P6-P2i-2: gemessen 5.84
+        "deprecated": False,
+    },
+    "gemma2:9b-instruct-q5_K_M": {
+        "family": "gemma2", "params_b": 9, "quant": "q5_K_M",
+        "context_length": 8192,
+        "languages": ("de", "en"),
+        "strengths": ("german_summary",),
+        "vram_estimate_gb": 7.6,  # P6-P2i-2: gemessen 7.55
+        "deprecated": False,
+    },
+    "gemma2:9b": {
+        "family": "gemma2", "params_b": 9, "quant": "q4",
+        "context_length": 8192,
+        "languages": ("de", "en"),
+        "strengths": ("german_summary", "vram_friendly"),
+        "vram_estimate_gb": 7.6,  # P6-P2i-2: gemessen 7.55
+        "deprecated": False,
+    },
+    "llama3.1:8b": {
+        "family": "llama3", "params_b": 8, "quant": "q4_K_M",
+        "context_length": 131072,
+        "languages": ("de", "en", "ko"),
+        "strengths": ("balanced", "long_context"),
+        "vram_estimate_gb": 5.7,  # P6-P2i-2: gemessen 5.67
+        "deprecated": False,
+    },
+    "llama3.1:latest": {
+        "family": "llama3", "params_b": 8, "quant": "q4_K_M",
+        "context_length": 131072,
+        "languages": ("de", "en", "ko"),
+        "strengths": ("balanced",),
+        "vram_estimate_gb": 5.7,  # P6-P2i-2: gemessen 5.67
+        "deprecated": True,
+        "replaced_by": "llama3.1:8b",
+    },
+    "mistral:latest": {
+        "family": "mistral", "params_b": 7, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("de", "en"),
+        "strengths": ("balanced",),
+        "vram_estimate_gb": 5.2,  # P6-P2i-2: gemessen 5.22
+        "deprecated": False,
+    },
+    "qwen3:8b": {
+        "family": "qwen3", "params_b": 8, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("ko", "de", "en", "zh"),
+        "strengths": ("korean_summary",),
+        "vram_estimate_gb": 5.8,  # P6-P2i-2: gemessen 5.81
+        "thinking": True,  # P6-P2i-2: Thinking-Modell
+        "deprecated": False,
+    },
+    "glm4:9b": {
+        "family": "glm4", "params_b": 9, "quant": "q4",
+        "context_length": 128000,
+        "languages": ("de", "en", "ko"),
+        "strengths": ("long_context",),
+        "vram_estimate_gb": 5.8,  # P6-P2i-2: gemessen 5.82
+        "deprecated": False,
+    },
+}
+
+
+# PATCH P6-P2l-4: extended model registry (measured 2026-10-26)
+_MODEL_METADATA.update({
+    # --- Neue valide Modelle (nicht vorher in Registry) ---
+    "huihui_ai/qwen3-abliterated:8b": {
+        "family": "qwen3", "params_b": 8, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("ko", "de", "en", "zh"),
+        "strengths": ("korean_summary",),
+        "vram_estimate_gb": 5.6,
+        "thinking": True,
+        "deprecated": False,
+    },
+    "jaahas/qwen3-abliterated:8b": {
+        "family": "qwen3", "params_b": 8, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("ko", "de", "en", "zh"),
+        "strengths": ("korean_summary",),
+        "vram_estimate_gb": 5.6,
+        "thinking": True,
+        "deprecated": False,
+    },
+    "dolphin-mistral:latest": {
+        "family": "mistral", "params_b": 7, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("de", "en"),
+        "strengths": ("balanced",),
+        "vram_estimate_gb": 5.0,  # P6-P2m-1c: gemessen 4.99
+        "deprecated": False,
+    },
+    "dolphin-mixtral:latest": {
+        "family": "mixtral", "params_b": 47, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("de", "en"),
+        "strengths": ("balanced",),
+        "vram_estimate_gb": 7.4,
+        "deprecated": False,
+    },
+    "mixtral:8x7b": {
+        "family": "mixtral", "params_b": 47, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("de", "en"),
+        "strengths": ("balanced",),
+        "vram_estimate_gb": 6.5,
+        "deprecated": True,
+        "replaced_by": "dolphin-mixtral:latest",
+    },
+    "mixtral:latest": {
+        "family": "mixtral", "params_b": 47, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("de", "en"),
+        "strengths": ("balanced",),
+        "vram_estimate_gb": 6.5,
+        "deprecated": True,
+        "replaced_by": "dolphin-mixtral:latest",
+    },
+    "llama3.2-vision:latest": {
+        "family": "llama3", "params_b": 11, "quant": "q4",
+        "context_length": 131072,
+        "languages": ("de", "en"),
+        "strengths": ("vision", "long_context"),
+        "vram_estimate_gb": 7.4,
+        "deprecated": False,
+    },
+    "mannix/llamax3-8b-alpaca:latest": {
+        "family": "llama3", "params_b": 8, "quant": "q4",
+        "context_length": 8192,
+        "languages": ("de", "en"),
+        "strengths": ("balanced",),
+        "vram_estimate_gb": 5.4,
+        "deprecated": False,
+    },
+    "wizardlm2:7b": {
+        "family": "wizardlm2", "params_b": 7, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("de", "en"),
+        "strengths": ("balanced",),
+        "vram_estimate_gb": 5.0,  # P6-P2m-1c: gemessen 4.99
+        "deprecated": False,
+    },
+
+    # --- Ungeeignet für Summary (Code/Persona-Modelle) ---
+    "coder-wifi:latest": {
+        "family": "unknown", "params_b": 7, "quant": "q4",
+        "context_length": 8192, "languages": ("en",), "strengths": (),
+        "vram_estimate_gb": 5.9,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "gibt Code statt Text aus",
+        "deprecated": False,
+    },
+    "coder-wifi-v2:latest": {
+        "family": "unknown", "params_b": 7, "quant": "q4",
+        "context_length": 8192, "languages": ("en",), "strengths": (),
+        "vram_estimate_gb": 6.8,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "gibt Code statt Text aus",
+        "deprecated": False,
+    },
+    "coder-wifi-v3:latest": {
+        "family": "unknown", "params_b": 7, "quant": "q4",
+        "context_length": 8192, "languages": ("en",), "strengths": (),
+        "vram_estimate_gb": 6.8,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "gibt Code statt Text aus",
+        "deprecated": False,
+    },
+    "deepseek-coder:6.7b": {
+        "family": "deepseek-coder", "params_b": 6.7, "quant": "q4",
+        "context_length": 16384, "languages": ("en",), "strengths": (),
+        "vram_estimate_gb": 6.2,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "gibt Code statt Text aus",
+        "deprecated": False,
+    },
+    "deepseek-coder:6.7b-instruct-q4_K_M": {
+        "family": "deepseek-coder", "params_b": 6.7, "quant": "q4_K_M",
+        "context_length": 16384, "languages": ("en",), "strengths": (),
+        "vram_estimate_gb": 6.4,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "gibt Code statt Text aus",
+        "deprecated": False,
+    },
+    "FableForge-AI/nexus-security:q4_k_m": {
+        "family": "unknown", "params_b": 1, "quant": "q4_K_M",
+        "context_length": 4096, "languages": ("en",), "strengths": (),
+        "vram_estimate_gb": 2.7,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "Persona-Prompt verhindert Aufgabe",
+        "deprecated": False,
+    },
+    "foundation-sec-clean:latest": {
+        "family": "unknown", "params_b": 7, "quant": "q4",
+        "context_length": 8192, "languages": ("en",), "strengths": (),
+        "vram_estimate_gb": 5.7,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "Persona-Prompt verhindert Aufgabe",
+        "deprecated": False,
+    },
+    "huihui_ai/foundation-sec-abliterated:latest": {
+        "family": "unknown", "params_b": 7, "quant": "q4",
+        "context_length": 8192, "languages": ("en",), "strengths": (),
+        "vram_estimate_gb": 5.7,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "Persona-Prompt verhindert Aufgabe",
+        "deprecated": False,
+    },
+})
+
+
+# P6-P2l-4: Messwerte aus Session 2026-10-26 auf bestehende Einträge
+_MEASURED_META = {
+    "mistral:latest": {"measured_tps": 55.1, "measured_vram_gb": 5.22},
+    "llama3.1:8b": {"measured_tps": 51.2, "measured_vram_gb": 5.66},
+    "llama3.1:latest": {"measured_tps": 51.2, "measured_vram_gb": 5.66},
+    "glm4:9b": {"measured_tps": 46.9, "measured_vram_gb": 5.82},
+    "qwen2.5:14b": {"measured_tps": 14.2, "measured_vram_gb": 7.40},
+    "qwen2.5:14b-instruct-q3_K_M": {"measured_tps": 18.5, "measured_vram_gb": 7.47},
+    "gemma2:9b": {"measured_tps": 27.5, "measured_vram_gb": 7.55},
+    "gemma2:9b-instruct-q5_K_M": {"measured_tps": 26.5, "measured_vram_gb": 7.55},
+    "qwen3:8b": {"measured_tps": 46.7, "measured_vram_gb": 5.81},
+}
+for _n, _m in _MEASURED_META.items():
+    _MODEL_METADATA.setdefault(_n, {}).update(_m)
+
+
+# PATCH P6-P2o-2: measured_* auf Retest 2026-10-26 aktualisiert
+_MEASURED_META.update({
+    "dolphin-mistral:latest": {"measured_tps": 58.7, "measured_vram_gb": 4.99},
+    "wizardlm2:7b": {"measured_tps": 58.3, "measured_vram_gb": 4.99},
+    "mannix/llamax3-8b-alpaca:latest": {"measured_tps": 54.7, "measured_vram_gb": 5.43},
+    "qwen2.5-coder:7b": {"measured_tps": 54.2, "measured_vram_gb": 5.20},
+    "R4C3R/qwen2.5-coder-7b-instruct-heretic:q4_k_m": {"measured_tps": 54.2, "measured_vram_gb": 5.21},
+    "huihui_ai/qwen2.5-coder-abliterate:7b": {"measured_tps": 53.8, "measured_vram_gb": 5.21},
+    "llama3.1:8b": {"measured_tps": 51.3, "measured_vram_gb": 5.67},
+    "llama3.1:latest": {"measured_tps": 51.3, "measured_vram_gb": 5.67},
+    "huihui_ai/dolphin3-abliterated:latest": {"measured_tps": 51.3, "measured_vram_gb": 5.67},
+    "mistral:latest": {"measured_tps": 50.9, "measured_vram_gb": 5.23},
+    "qwen2.5-coder:7b-instruct-q5_K_M": {"measured_tps": 47.3, "measured_vram_gb": 5.85},
+    "qwen2.5:7b-instruct-q5_K_M": {"measured_tps": 47.2, "measured_vram_gb": 5.85},
+    "glm4:9b": {"measured_tps": 47.1, "measured_vram_gb": 5.83},
+    "qwen3:8b": {"measured_tps": 46.7, "measured_vram_gb": 5.82},
+    "huihui_ai/qwen3-abliterated:8b": {"measured_tps": 48.5, "measured_vram_gb": 5.64},
+    "jaahas/qwen3-abliterated:8b": {"measured_tps": 48.2, "measured_vram_gb": 5.63},
+    "llama3.2-vision:latest": {"measured_tps": 38.8, "measured_vram_gb": 7.08},
+    "gemma2:9b": {"measured_tps": 27.3, "measured_vram_gb": 7.55},
+    "gemma2:9b-instruct-q5_K_M": {"measured_tps": 17.9, "measured_vram_gb": 7.57},
+    "qwen2.5:14b-instruct-q3_K_M": {"measured_tps": 18.7, "measured_vram_gb": 7.48},
+    "qwen2.5:14b": {"measured_tps": 14.1, "measured_vram_gb": 7.40},
+    "qwen2.5-coder:14b": {"measured_tps": 13.8, "measured_vram_gb": 7.39},
+    "dolphin-mixtral:latest": {"measured_tps": 10.0, "measured_vram_gb": 6.51},
+    "mixtral:8x7b": {"measured_tps": 9.8, "measured_vram_gb": 6.51},
+    "mixtral:latest": {"measured_tps": 8.6, "measured_vram_gb": 6.47},
+})
+# PATCH P6-P2o-2-fix: Re-Loop nach update (neue Werte in Registry anwenden)
+for _n, _m in _MEASURED_META.items():
+    _MODEL_METADATA.setdefault(_n, {}).update(_m)
+
+
+def _find_faster_alternative(model: str, my_tps: float,
+                              min_ratio: float = 1.15):
+    """Findet schnelleres valides Modell mit Sprache-Überschneidung.
+
+    P6-P2o-2: Basiert auf measured_tps in der Registry. Überspringt
+    deprecated und unsuitable Modelle.
+    """
+    meta = _get_model_metadata(model)
+    langs = set(meta.get("languages", ()))
+    candidates = []
+    for _name, _m in _MODEL_METADATA.items():
+        if _name == model:
+            continue
+        if _m.get("deprecated") or _m.get("unsuitable_for_summary"):
+            continue
+        _tps = _m.get("measured_tps")
+        if not _tps or _tps <= my_tps * min_ratio:
+            continue
+        if langs and not (langs & set(_m.get("languages", ()))):
+            continue
+        candidates.append({"model": _name, "tps": _tps,
+                          "vram": _m.get("measured_vram_gb") or
+                                  _m.get("vram_estimate_gb") or 0})
+    if not candidates:
+        return None
+    return max(candidates, key=lambda x: x["tps"])
+# === END PATCH P6-P2o-2 ===
+
+
+_MODEL_METADATA.update({
+    # P6-P2m-1d: neue Top-Modelle aus Retest
+    "R4C3R/qwen2.5-coder-7b-instruct-heretic:q4_k_m": {
+        "family": "qwen2", "params_b": 7, "quant": "q4_k_m",
+        "context_length": 32768,
+        "languages": ("en", "de", "ko"),
+        "strengths": ("balanced",),
+        "vram_estimate_gb": 5.2,
+        "deprecated": False,
+    },
+    "huihui_ai/qwen2.5-coder-abliterate:7b": {
+        "family": "qwen2", "params_b": 7, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("ko", "de", "en", "zh", "ja"),
+        "strengths": ("korean_summary", "balanced"),
+        "vram_estimate_gb": 5.2,
+        "deprecated": False,
+    },
+    "huihui_ai/dolphin3-abliterated:latest": {
+        "family": "llama3", "params_b": 8, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("de", "en"),
+        "strengths": ("balanced",),
+        "vram_estimate_gb": 5.7,
+        "deprecated": False,
+    },
+    "qwen2.5-coder:7b": {
+        "family": "qwen2", "params_b": 7, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("ko", "de", "en", "zh", "ja"),
+        "strengths": ("korean_summary",),
+        "vram_estimate_gb": 5.2,
+        "deprecated": False,
+    },
+    "qwen2.5-coder:7b-instruct-q5_K_M": {
+        "family": "qwen2", "params_b": 7, "quant": "q5_K_M",
+        "context_length": 32768,
+        "languages": ("ko", "de", "en", "zh", "ja"),
+        "strengths": ("korean_summary",),
+        "vram_estimate_gb": 5.85,
+        "deprecated": False,
+    },
+    "qwen2.5-coder:14b": {
+        "family": "qwen2", "params_b": 14, "quant": "q4",
+        "context_length": 32768,
+        "languages": ("ko", "de", "en", "zh", "ja"),
+        "strengths": ("korean_summary", "long_context"),
+        "vram_estimate_gb": 7.4,
+        "deprecated": False,
+    },
+    "codellama:34b": {
+        "family": "codellama", "params_b": 34, "quant": "q4",
+        "context_length": 16384,
+        "languages": ("en",), "strengths": (),
+        "vram_estimate_gb": 6.9,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "zu langsam (4.2 t/s)",
+        "deprecated": False,
+    },
+    "codellama:13b-instruct-q4_K_M": {
+        "family": "codellama", "params_b": 13, "quant": "q4_K_M",
+        "context_length": 16384,
+        "languages": ("en",), "strengths": (),
+        "vram_estimate_gb": 7.0,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "coder, keine Sprachqualität",
+        "deprecated": False,
+    },
+    "codellama:latest": {
+        "family": "codellama", "params_b": 7, "quant": "q4",
+        "context_length": 16384,
+        "languages": ("en",), "strengths": (),
+        "vram_estimate_gb": 6.5,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "coder",
+        "deprecated": True,
+        "replaced_by": "codellama:13b-instruct-q4_K_M",
+    },
+    "deepseek-coder-v2:lite": {
+        "family": "deepseek-coder", "params_b": 16, "quant": "q4",
+        "context_length": 163840,
+        "languages": ("en",), "strengths": (),
+        "vram_estimate_gb": 7.6,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "coder",
+        "deprecated": False,
+    },
+    # PATCH P6-P2p-1a: neue Modelle aus Okt 2026 Retest
+    "granite3.1-dense:8b": {
+        "family": "granite", "params_b": 8, "quant": "q4",
+        "context_length": 131072,
+        # PATCH P6-P2u-6a: 'ko' entfernt (VOD-Test Okt 2026 negativ)
+        "languages": ("de", "en", "fr", "es", "pt", "it"),
+        "strengths": ("summary_specialized", "long_context"),
+        "vram_estimate_gb": 6.0,
+        "measured_tps": 46.9, "measured_vram_gb": 5.99,
+        "deprecated": False,
+    },
+    "command-r7b:latest": {
+        "family": "command-r", "params_b": 7, "quant": "q4",
+        "context_length": 131072,
+        "languages": ("de", "en", "ko", "fr", "es", "pt", "it", "ja",
+                     "zh", "ar", "nl", "pl", "tr", "vi", "id"),
+        "strengths": ("multilingual", "long_context"),
+        "vram_estimate_gb": 6.3,
+        "measured_tps": 47.0, "measured_vram_gb": 6.30,
+        "deprecated": False,
+    },
+    "hf.co/teddylee777/EEVE-Korean-Instruct-10.8B-v1.0-gguf:q4_k_m": {
+        "family": "eeve", "params_b": 10.8, "quant": "q4_k_m",
+        "context_length": 32768,
+        "languages": ("ko", "en"),
+        "strengths": ("korean_specialized",),
+        "vram_estimate_gb": 7.4,
+        "measured_tps": 34.0, "measured_vram_gb": 7.42,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "prompt-wiederholung in 2/3 chunks (P11-Test)",
+        "deprecated": False,
+    },
+    # P11-P1d-B: Modelle aus _SUMMARIZE_MODEL_PRIORITY ohne Registry-Eintrag
+    "qwen2.5:7b-instruct-q4_K_M": {
+        "family": "qwen2", "params_b": 7, "quant": "q4_K_M",
+        "context_length": 32768,
+        "languages": ("ko", "de", "en", "zh", "ja"),
+        "strengths": ("korean_summary", "vram_friendly"),
+        "vram_estimate_gb": 4.7,
+        "deprecated": False,
+    },
+    "llama3.2:3b": {
+        "family": "llama3.2", "params_b": 3, "quant": "q4_K_M",
+        "context_length": 131072,
+        "languages": ("de", "en", "ko", "fr", "es", "it", "pt"),
+        "strengths": ("small", "vram_friendly"),
+        "vram_estimate_gb": 2.0,
+        "deprecated": False,
+    },
+    "llama3.2:latest": {
+        "family": "llama3.2", "params_b": 3, "quant": "q4_K_M",
+        "context_length": 131072,
+        "languages": ("de", "en", "ko", "fr", "es", "it", "pt"),
+        "strengths": ("small", "vram_friendly"),
+        "vram_estimate_gb": 2.0,
+        "deprecated": True,
+        "replaced_by": "llama3.2:3b",
+    },
+    # P11-P1d-B: Bewiesen ungeeignete Modelle (P11-Test Okt 2026)
+    "qwen3.5:4b": {
+        "family": "qwen3.5", "params_b": 4.2, "quant": "Q4_K_M",
+        "context_length": 262144,
+        "languages": ("ko", "de", "en", "zh", "ja"),
+        "strengths": ("multimodal", "vision", "tools"),
+        "vram_estimate_gb": 4.15,
+        "measured_tps": 67.7, "measured_vram_gb": 4.15,
+        "thinking": True,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "thinking=true -> leerer Output bei strukturierten Aufgaben (P11-Test)",
+        "deprecated": False,
+    },
+    "exaone3.5:7.8b": {
+        "family": "exaone", "params_b": 7.8, "quant": "q4_K_M",
+        "context_length": 32768,
+        "languages": ("ko", "en"),
+        "strengths": ("korean_specialized",),
+        "vram_estimate_gb": 6.5,
+        "unsuitable_for_summary": True,
+        "unsuitable_reason": "sprachmix (deutsche Struktur, koreanische Einschuebe) (P11-Test)",
+        "deprecated": False,
+    },
+    # END P11-P1d-B
+})
+
+
+def _is_unsuitable_for_summary(model: str) -> bool:
+    """Prüft ob ein Modell für Summary-Aufgaben ungeeignet ist (Coder/Persona)."""
+    meta = _get_model_metadata(model)
+    return bool(meta.get("unsuitable_for_summary", False))
+
+
+# PATCH P6-P2p-1b: Empfohlene Modelle (Stand Okt 2026, eigene Messungen)
+_RECOMMENDED_MODELS: list[dict] = [
+    {
+        "badge": "\u26a1",
+        "title": "Schnell (nur DE/EN)",
+        "model": "dolphin-mistral:latest",
+        "why": "58.7 t/s bei 4.99 GB \u2014 schnellster valider Kandidat",
+        "detail": "Nur Deutsch + Englisch (Mistral-Basis). F\u00fcr Koreanisch, "
+                  "Chinesisch, Japanisch oder Arabisch nicht geeignet \u2014 "
+                  "nimm dort granite3.1-dense oder qwen2.5.",
+        "pull": "ollama pull dolphin-mistral",
+    },
+    {
+        "badge": "\U0001f947",
+        "title": "Summary (DE/EN, 131k)",  # PATCH P6-P2u-6a
+        "model": "granite3.1-dense:8b",
+        "why": "46.9 t/s bei 5.99 GB \u2014 IBM Granite, auf Summary trainiert",
+        "detail": "Deutsch, Englisch (getestet + empfohlen). 131k Kontext. "
+                  "Franz\u00f6sisch, Spanisch, Portugiesisch, Italienisch: "
+                  "offiziell unterst\u00fctzt, nicht einzeln getestet. "
+                  "Koreanisch: offiziell unterst\u00fctzt, aber Qualit\u00e4t "
+                  "im Test schwach \u2014 nutze qwen2.5:7b-instruct-q5_K_M.",
+        "pull": "ollama pull granite3.1-dense:8b",
+    },
+    {
+        "badge": "\U0001f30d",
+        "title": "Mehrsprachig (23 Sprachen)",
+        "model": "command-r7b:latest",
+        "why": "47.0 t/s bei 6.30 GB \u2014 Cohere, breite Sprachabdeckung",
+        "detail": "Explizit trainiert für 23 Sprachen inkl. DE/KO/JA/ZH. "
+                  "Gute Wahl wenn du häufig zwischen Sprachen wechselst.",
+        "pull": "ollama pull command-r7b",
+    },
+    {
+        "badge": "\U0001f4cf",
+        "title": "Lange Videos (100k+ Tokens)",
+        "model": "llama3.1:8b",
+        "why": "51.3 t/s bei 5.67 GB \u2014 131k Kontext",
+        "detail": "Deutsch, Englisch, Koreanisch. Für Videos >30 Min "
+                  "oder sehr lange Transkripte die andere Modelle abschneiden.",
+        "pull": "ollama pull llama3.1:8b",
+    },
+    {
+        "badge": "\U0001f3c6",
+        "title": "Koreanisch + Summary (native, empfohlen)",
+        "model": "qwen2.5:7b-instruct-q5_K_M",
+        "why": "47.2 t/s bei 5.85 GB \u2014 heute bew\u00e4hrt: 1h-KO-VOD, GPU-Only",
+        "detail": "Erfolgreicher VOD-Test (Okt 2026): 5\u201310 Min f\u00fcr 1h-"
+                  "koreanisches Video, 0 Retries, native KO-Ausgabe mit "
+                  "Zeitmarken. Beste Balance aus Qualit\u00e4t und Tempo.",
+        "pull": "ollama pull qwen2.5:7b-instruct-q5_K_M",
+    },
+    {
+        "badge": "\u26a1",
+        "title": "Koreanisch (schnellste, coder-basiert)",
+        "model": "huihui_ai/qwen2.5-coder-abliterate:7b",
+        "why": "53.8 t/s bei 5.21 GB \u2014 schnellste KO-Option, coder-basiert",
+        "detail": "Schneller als qwen2.5:7b-q5 (53.8 vs 47.2 t/s). "
+                  "Basierend auf Qwen2.5-Coder \u2014 'coder' im Namen, "
+                  "aber auch f\u00fcr nat\u00fcrliche Sprache brauchbar.",
+        "pull": "ollama pull huihui_ai/qwen2.5-coder-abliterate:7b",
+    },
+    {
+        "badge": "\U0001f4be",
+        "title": "Minimales VRAM (< 5 GB)",
+        "model": "dolphin-mistral:latest",
+        "why": "4.99 GB Peak \u2014 passt auf kleine GPUs",
+        "detail": "Identisch mit dem Allrounder. Wenn deine GPU < 6 GB "
+                  "nutzbar hat, ist das die sicherste Wahl.",
+        "pull": "ollama pull dolphin-mistral",
+    },
+]
+
+
+def _get_dynamic_recommendations():
+    """Baut Empfehlungen aus Registry + Cache (nur wenn >=3 valide bekannt).
+
+    Bevorzugt Modelle mit ``measured_tps`` (also tatsächlich gemessen) oder
+    mit Cache-Eintrag. Reine Registry-Einträge ohne Messung zählen nicht.
+    """
+    candidates = []
+    _seen = set()
+    for m, r in _MODEL_TEST_CACHE.items():
+        if m in _seen:
+            continue
+        _seen.add(m)
+        v = r.get("validation") or {}
+        if not v.get("ok"):
+            continue
+        if _is_unsuitable_for_summary(m):
+            continue
+        meta = _get_model_metadata(m)
+        candidates.append({
+            "model": m,
+            "tps": r.get("tokens_per_sec", 0) or 0,
+            "vram": r.get("peak_vram_gb", 0) or 0,
+            "langs": meta.get("languages", ()),
+        })
+    for m, meta in _MODEL_METADATA.items():
+        if m in _seen:
+            continue
+        _tps = meta.get("measured_tps")
+        if not _tps:
+            continue
+        if _is_unsuitable_for_summary(m):
+            continue
+        candidates.append({
+            "model": m,
+            "tps": _tps,
+            "vram": meta.get("measured_vram_gb") or meta.get("vram_estimate_gb") or 0,
+            "langs": meta.get("languages", ()),
+        })
+    if len(candidates) < 3:
+        return []
+    recs = []
+    # 1. Schnellstes
+    top = max(candidates, key=lambda x: x["tps"])
+    recs.append({
+        "badge": "\U0001f3c6",
+        "title": "Schnellstes (aus deinen Daten)",
+        "model": top["model"],
+        "why": f"{top['tps']:.1f} t/s bei {top['vram']:.2f} GB VRAM",
+        "detail": "Basiert auf deinen Tests oder gemessenen Werten. "
+                  "Wenn du willst, kannst du im Dashboard neu testen.",
+        "pull": "",
+    })
+    # 2. Wenigstes VRAM
+    small = min(candidates, key=lambda x: x["vram"] or 999)
+    if small["model"] != top["model"]:
+        recs.append({
+            "badge": "\U0001f4be",
+            "title": "Wenigstes VRAM",
+            "model": small["model"],
+            "why": f"{small['vram']:.2f} GB Peak",
+            "detail": "Passt auch auf GPUs mit wenig Speicher.",
+            "pull": "",
+        })
+    # 3. Beste Sprache pro vorhandener Sprache
+    for code, flag, name in (("ko", "\U0001f1f0\U0001f1f7", "Koreanisch"),
+                             ("de", "\U0001f1e9\U0001f1ea", "Deutsch"),
+                             ("en", "\U0001f1ec\U0001f1e7", "Englisch"),
+                             ("zh", "\U0001f1e8\U0001f1f3", "Chinesisch"),
+                             ("ar", "\U0001f1f8\U0001f1e6", "Arabisch"),
+                             ("pt", "\U0001f1e7\U0001f1f7", "Portugiesisch")):
+        sub = [c for c in candidates if code in c["langs"]]
+        if not sub:
+            continue
+        best = max(sub, key=lambda x: x["tps"])
+        if any(r["model"] == best["model"] for r in recs):
+            continue
+        recs.append({
+            "badge": flag,
+            "title": f"Beste für {name}",
+            "model": best["model"],
+            "why": f"{best['tps']:.1f} t/s \u00b7 {name} unterst\u00fctzt",
+            "detail": "Basiert auf deinen Daten.",
+            "pull": "",
+        })
+        if len(recs) >= 5:
+            break
+    return recs
+
+
+def _get_all_recommendations():
+    """Dynamisch (aus eigenen Daten) + Fix (Entwickler-Empfehlung)."""
+    dyn = _get_dynamic_recommendations()
+    if not dyn:
+        return []
+    # PATCH P6-P2u-6c: Dyn-Eintraege fuer fix bekannte Modelle
+    # erben Titel+Badge aus _RECOMMENDED_MODELS (kuratiert gewinnt).
+    _fixed_by_model = {r["model"]: r for r in _RECOMMENDED_MODELS}
+    for _r in dyn:
+        _fix = _fixed_by_model.get(_r["model"])
+        if _fix is not None:
+            _r["badge"] = _fix["badge"]
+            _r["title"] = _fix["title"]
+    dyn_models = {r["model"] for r in dyn}
+    fixed = [r for r in _RECOMMENDED_MODELS if r["model"] not in dyn_models]
+    return [("dynamic", dyn), ("fixed", fixed)]
+
+
+def _show_model_register_dialog(parent, model_name, host=None, on_save=None):
+    """Dialog zum Eintragen unbekannter Modelle in die User-Registry."""
+    import tkinter as tk
+    if not model_name:
+        return
+    try:
+        _tk_master = _resolve_parent_tk(parent)
+    except RuntimeError as e:
+        logger.warning("[REGISTER] %s", e)
+        return
+    theme = _resolve_dialog_theme(parent)
+    def _c(attr, default):
+        return getattr(theme, attr, default) if theme else default
+    bg = _c("BG_SECONDARY", "#2b2b2b")
+    fg = _c("TEXT_PRIMARY", "#e0e0e0")
+    fg2 = _c("TEXT_SECONDARY", "#a0a0a0")
+    bg3 = _c("BG_TERTIARY", "#3a3a3a")
+    accent = _c("TEXT_ACCENT", "#4fc3f7")
+    f_small = ("Segoe UI", 9)
+    f_main = ("Segoe UI", 10)
+    f_head = ("Segoe UI", 12, "bold")
+
+    _ensure_user_registry_loaded()
+    meta = _get_model_metadata(model_name)
+
+    top = tk.Toplevel(_tk_master)
+    top.title(f"\u2795 Modell eintragen: {model_name}")
+    top.geometry("580x600")
+    top.minsize(520, 500)
+    top.configure(bg=bg)
+    try:
+        top.transient(_tk_master)
+    except Exception:
+        pass
+
+    tk.Label(top, text=f"\u2795 {model_name}", bg=bg, fg=accent,
+             font=f_head, anchor="w").pack(fill="x", padx=14, pady=(10, 2))
+    tk.Label(top,
+             text="Trage die Daten ein, damit das Modell in Empfehlungen, "
+                  "Sprachfiltern und im Vergleich korrekt einsortiert wird.",
+             bg=bg, fg=fg2, font=f_small, anchor="w",
+             justify="left", wraplength=540).pack(fill="x", padx=14, pady=(0, 10))
+
+    fam_row = tk.Frame(top, bg=bg)
+    fam_row.pack(fill="x", padx=14, pady=2)
+    tk.Label(fam_row, text="Familie:", bg=bg, fg=fg, font=f_main,
+             width=14, anchor="w").pack(side="left")
+    fam_var = tk.StringVar(value=str(meta.get("family", "")))
+    tk.Entry(fam_row, textvariable=fam_var, bg=bg3, fg=fg,
+             insertbackground=fg, font=f_main, relief="flat").pack(
+        side="left", fill="x", expand=True)
+
+    p_row = tk.Frame(top, bg=bg)
+    p_row.pack(fill="x", padx=14, pady=2)
+    tk.Label(p_row, text="Parameter (B):", bg=bg, fg=fg, font=f_main,
+             width=14, anchor="w").pack(side="left")
+    p_var = tk.StringVar(value=str(meta.get("params_b", "")))
+    tk.Entry(p_row, textvariable=p_var, bg=bg3, fg=fg,
+             insertbackground=fg, font=f_main, relief="flat").pack(
+        side="left", fill="x", expand=True)
+
+    ctx_row = tk.Frame(top, bg=bg)
+    ctx_row.pack(fill="x", padx=14, pady=2)
+    tk.Label(ctx_row, text="Kontext (Tokens):", bg=bg, fg=fg, font=f_main,
+             width=14, anchor="w").pack(side="left")
+    ctx_var = tk.StringVar(value=str(meta.get("context_length", "")))
+    tk.Entry(ctx_row, textvariable=ctx_var, bg=bg3, fg=fg,
+             insertbackground=fg, font=f_main, relief="flat").pack(
+        side="left", fill="x", expand=True)
+
+    tk.Label(top, text="Sprachen:", bg=bg, fg=fg, font=f_main,
+             anchor="w").pack(fill="x", padx=14, pady=(10, 2))
+    lang_frame = tk.Frame(top, bg=bg)
+    lang_frame.pack(fill="x", padx=14)
+    lang_codes = [
+        ("de", "\U0001f1e9\U0001f1ea Deutsch"),
+        ("en", "\U0001f1ec\U0001f1e7 Englisch"),
+        ("ko", "\U0001f1f0\U0001f1f7 Koreanisch"),
+        ("zh", "\U0001f1e8\U0001f1f3 Chinesisch"),
+        ("ja", "\U0001f1ef\U0001f1f5 Japanisch"),
+        ("ar", "\U0001f1f8\U0001f1e6 Arabisch"),
+        ("pt", "\U0001f1e7\U0001f1f7 Portugiesisch"),
+        ("fr", "\U0001f1eb\U0001f1f7 Franz\u00f6sisch"),
+        ("es", "\U0001f1ea\U0001f1f8 Spanisch"),
+        ("ru", "\U0001f1f7\U0001f1fa Russisch"),
+        ("it", "\U0001f1ee\U0001f1f9 Italienisch"),
+        ("nl", "\U0001f1f3\U0001f1f1 Niederl\u00e4ndisch"),
+    ]
+    _current_langs = set(meta.get("languages", ()))
+    lang_vars = {}
+    per_row = 3
+    for i, (code, name) in enumerate(lang_codes):
+        v = tk.BooleanVar(value=(code in _current_langs))
+        lang_vars[code] = v
+        tk.Checkbutton(lang_frame, text=name, variable=v, bg=bg,
+                       fg=fg, font=f_small, anchor="w",
+                       selectcolor=bg3, activebackground=bg,
+                       activeforeground=accent,
+                       ).grid(row=i // per_row, column=i % per_row,
+                              sticky="w", padx=4, pady=1)
+
+    flags_row = tk.Frame(top, bg=bg)
+    flags_row.pack(fill="x", padx=14, pady=(10, 2))
+    thinking_var = tk.BooleanVar(value=bool(meta.get("thinking")))
+    tk.Checkbutton(flags_row, text="Thinking-Modell (Zeit \u00d7 2)",
+                   variable=thinking_var, bg=bg, fg=fg, font=f_small,
+                   selectcolor=bg3, activebackground=bg,
+                   activeforeground=accent).pack(side="left", padx=4)
+    unsuitable_var = tk.BooleanVar(value=bool(meta.get("unsuitable_for_summary")))
+    tk.Checkbutton(flags_row, text="Ungeeignet f\u00fcr Summary",
+                   variable=unsuitable_var, bg=bg, fg=fg, font=f_small,
+                   selectcolor=bg3, activebackground=bg,
+                   activeforeground=accent).pack(side="left", padx=4)
+
+    btn_row = tk.Frame(top, bg=bg)
+    btn_row.pack(fill="x", padx=14, pady=(10, 10), side="bottom")
+
+    def _save():
+        try:
+            _langs = tuple(c for c, v in lang_vars.items() if v.get())
+            try:
+                _params = float(p_var.get()) if p_var.get().strip() else 0.0
+            except ValueError:
+                _params = 0.0
+            try:
+                _ctx = int(ctx_var.get()) if ctx_var.get().strip() else 0
+            except ValueError:
+                _ctx = 0
+            _entry = {
+                "family": fam_var.get().strip() or "unknown",
+                "params_b": _params,
+                "context_length": _ctx,
+                "languages": _langs,
+                "thinking": thinking_var.get(),
+                "unsuitable_for_summary": unsuitable_var.get(),
+                "vram_estimate_gb": float(meta.get("vram_estimate_gb", 5.5)),
+                "deprecated": False,
+                "_source": "user_registry",
+            }
+            _USER_REGISTRY[model_name] = _entry
+            _save_user_registry()
+            if on_save:
+                try:
+                    on_save()
+                except Exception:
+                    pass
+            try:
+                top.destroy()
+            except tk.TclError:
+                pass
+        except Exception as e:
+            logger.warning("[REGISTER] Save failed: %s", e)
+
+    def _remove():
+        _USER_REGISTRY.pop(model_name, None)
+        _save_user_registry()
+        if on_save:
+            try:
+                on_save()
+            except Exception:
+                pass
+        try:
+            top.destroy()
+        except tk.TclError:
+            pass
+
+    tk.Button(btn_row, text="\U0001f4be Speichern", command=_save,
+              bg=accent, fg=bg, font=f_main, relief="flat",
+              cursor="hand2", padx=16, pady=4).pack(side="left")
+    tk.Button(btn_row, text="Abbrechen",
+              command=lambda: top.destroy() if False else top.destroy(),
+              bg=bg3, fg=fg, font=f_main, relief="flat",
+              cursor="hand2", padx=16, pady=4).pack(side="left", padx=(6, 0))
+    if model_name in _USER_REGISTRY:
+        tk.Button(btn_row, text="\U0001f5d1 Aus User-Registry entfernen",
+                  command=_remove,
+                  bg=bg3, fg=fg2, font=f_small, relief="flat",
+                  cursor="hand2", padx=10, pady=4).pack(side="right")
+
+    try:
+        top.grab_set()
+    except Exception:
+        pass
+
+
+def _show_recommendations_dialog(parent):
+    """Zeigt Empfehlungen mit Modell + Pull-Befehl (Stand Okt 2026)."""
+    import tkinter as tk
+    try:
+        _tk_master = _resolve_parent_tk(parent)
+    except RuntimeError as e:
+        logger.warning("[RECOMMEND] %s", e)
+        return
+    theme = _resolve_dialog_theme(parent)
+    def _c(attr, default):
+        return getattr(theme, attr, default) if theme else default
+    bg = _c("BG_SECONDARY", "#2b2b2b")
+    fg = _c("TEXT_PRIMARY", "#e0e0e0")
+    fg2 = _c("TEXT_SECONDARY", "#a0a0a0")
+    bg3 = _c("BG_TERTIARY", "#3a3a3a")
+    accent = _c("TEXT_ACCENT", "#4fc3f7")
+    ok_g = "#81c784"
+    f_small = ("Segoe UI", 9)
+    f_main = ("Segoe UI", 10)
+    f_bold = ("Segoe UI", 10, "bold")
+    f_head = ("Segoe UI", 13, "bold")
+
+    top = tk.Toplevel(_tk_master)
+    top.title("\U0001f4a1 Modell-Empfehlungen (Okt 2026)")
+    top.geometry("820x640")
+    top.minsize(700, 480)
+    top.configure(bg=bg)
+    try:
+        top.transient(_tk_master)
+    except Exception:
+        pass
+
+    # Header
+    head = tk.Frame(top, bg=bg)
+    head.pack(fill="x", padx=14, pady=(10, 4))
+    tk.Label(head, text="\U0001f4a1 Modell-Empfehlungen",
+             bg=bg, fg=accent, font=f_head, anchor="w").pack(fill="x")
+    tk.Label(head,
+             text="Basierend auf eigenen Tests (Okt 2026) mit RTX 4060 Laptop "
+                  "(8 GB VRAM). Kein Anspruch auf Vollst\u00e4ndigkeit \u2014 "
+                  "dient als Startpunkt.",
+             bg=bg, fg=fg2, font=f_small, anchor="w",
+             justify="left", wraplength=780).pack(fill="x", pady=(2, 0))
+
+    # Scrollbarer Bereich
+    outer = tk.Frame(top, bg=bg)
+    outer.pack(fill="both", expand=True, padx=10, pady=4)
+    scroll = tk.Scrollbar(outer, orient="vertical")
+    scroll.pack(side="right", fill="y")
+    canvas = tk.Canvas(outer, bg=bg, highlightthickness=0, bd=0,
+                      yscrollcommand=scroll.set)
+    canvas.pack(side="left", fill="both", expand=True)
+    scroll.config(command=canvas.yview)
+    inner = tk.Frame(canvas, bg=bg)
+    inner_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+    inner.bind("<Configure>",
+              lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+    canvas.bind("<Configure>",
+               lambda e: canvas.itemconfig(inner_id, width=e.width))
+
+    def _copy_cmd(cmd, _btn_ref=None):
+        try:
+            top.clipboard_clear()
+            top.clipboard_append(cmd)
+            if _btn_ref is not None:
+                _btn_ref.config(text="\u2713 Kopiert")
+                top.after(1500, lambda: _btn_ref.config(
+                    text="\U0001f4cb Kopieren"))
+        except Exception:
+            pass
+
+    def _render_rec_card(_inner, rec):
+        box = tk.Frame(_inner, bg=bg3, bd=0)
+        box.pack(fill="x", padx=4, pady=4)
+        box_inner = tk.Frame(box, bg=bg3)
+        box_inner.pack(fill="x", padx=12, pady=8)
+        _render_rec_body(box_inner, rec)
+
+    def _render_rec_body(box_inner, rec):
+        # Titel-Zeile: Badge + Title + Model
+        title_row = tk.Frame(box_inner, bg=bg3)
+        title_row.pack(fill="x")
+        tk.Label(title_row,
+                text=f"{rec['badge']} {rec['title']}",
+                bg=bg3, fg=accent, font=f_bold,
+                anchor="w").pack(side="left")
+        tk.Label(title_row, text="  \u00b7  ", bg=bg3, fg=fg2,
+                font=f_small).pack(side="left")
+        tk.Label(title_row, text=rec["model"], bg=bg3, fg=fg,
+                font=f_main, anchor="w").pack(side="left")
+        # Why
+        tk.Label(box_inner, text=rec["why"], bg=bg3, fg=ok_g,
+                font=f_small, anchor="w", justify="left",
+                wraplength=740).pack(fill="x", pady=(2, 0))
+        # Detail
+        tk.Label(box_inner, text=rec["detail"], bg=bg3, fg=fg2,
+                font=f_small, anchor="w", justify="left",
+                wraplength=740).pack(fill="x", pady=(2, 4))
+        # Pull-Befehl + Copy-Button
+        cmd_row = tk.Frame(box_inner, bg=bg)
+        cmd_row.pack(fill="x")
+        cmd_lbl = tk.Label(cmd_row, text=rec["pull"], bg=bg, fg=fg,
+                          font=("Consolas", 9), anchor="w",
+                          padx=8, pady=4)
+        cmd_lbl.pack(side="left", fill="x", expand=True)
+        copy_btn = tk.Button(cmd_row, text="\U0001f4cb Kopieren",
+                            bg=bg3, fg=fg, font=f_small,
+                            relief="flat", cursor="hand2",
+                            padx=8, pady=2, bd=0)
+        copy_btn.config(command=lambda c=rec["pull"], b=copy_btn: _copy_cmd(c, b))
+        copy_btn.pack(side="right", padx=(4, 0))
+        return
+
+    _sections = _get_all_recommendations()
+    if _sections:
+        for _kind, _recs in _sections:
+            if not _recs:
+                continue
+            _head = ("\U0001f3c6 Basierend auf deinen Daten"
+                     if _kind == "dynamic"
+                     else "\U0001f4a1 Entwickler-Empfehlungen (Okt 2026)")
+            tk.Label(inner, text=_head, bg=bg, fg=accent,
+                     font=f_bold, anchor="w").pack(
+                fill="x", padx=4, pady=(6, 2))
+            for _rec in _recs:
+                _render_rec_card(inner, _rec)
+    else:
+        # Fallback: nur fixe Liste, ohne dynamische Sektion
+        for _rec in _RECOMMENDED_MODELS:
+            _render_rec_card(inner, _rec)
+
+    # Close-Button
+    bottom = tk.Frame(top, bg=bg)
+    bottom.pack(fill="x", padx=14, pady=(4, 10))
+    tk.Label(bottom,
+             text="Tipp: Nach dem Pull im Dashboard testen \u2192 \U0001f9ea, "
+                  "dann im Vergleich einordnen.",
+             bg=bg, fg=fg2, font=f_small, anchor="w").pack(side="left")
+    def _close():
+        try:
+            top.grab_release()
+        except Exception:
+            pass
+        try:
+            top.destroy()
+        except tk.TclError:
+            pass
+    tk.Button(bottom, text="Schließen", command=_close,
+              bg=bg3, fg=fg, font=f_main, relief="flat", cursor="hand2",
+              padx=18, pady=5).pack(side="right")
+    top.protocol("WM_DELETE_WINDOW", _close)
+    try:
+        top.grab_set()
+    except Exception:
+        pass
+
+
+# PATCH P6-P2q-2: user-registry (persistente benutzerdefinierte Metadaten)
+_USER_REGISTRY_PATH = (
+    Path.home() / ".config" / "dragonwhisperer" / "model_registry_user.json"
+)
+_USER_REGISTRY: dict[str, dict] = {}
+_USER_REGISTRY_LOADED: bool = False
+
+
+def _ensure_user_registry_loaded() -> None:
+    """Lädt User-Registry einmalig von Disk."""
+    global _USER_REGISTRY_LOADED
+    if _USER_REGISTRY_LOADED:
+        return
+    _USER_REGISTRY_LOADED = True
+    try:
+        if not _USER_REGISTRY_PATH.exists():
+            return
+        _data = json.loads(_USER_REGISTRY_PATH.read_text(encoding="utf-8"))
+        _models = _data.get("models") or {}
+        for _name, _entry in _models.items():
+            if isinstance(_entry, dict):
+                _USER_REGISTRY[_name] = _entry
+    except Exception:
+        pass
+
+
+def _save_user_registry() -> None:
+    """Persistiert User-Registry."""
+    try:
+        _USER_REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _data = {
+            "version": 1,
+            "updated": time.time(),
+            "models": _USER_REGISTRY,
+        }
+        _USER_REGISTRY_PATH.write_text(
+            json.dumps(_data, ensure_ascii=False, indent=2, default=str),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+
+def _get_model_metadata(model_name: str) -> dict:
+    """Liefert Metadaten zu einem Modell (User-Registry hat Vorrang).
+
+    Match-Reihenfolge: exakt (User) → exakt (intern) → Präfix → User-only.
+    """
+    if not model_name:
+        return {}
+    _ensure_user_registry_loaded()
+    _user = _USER_REGISTRY.get(model_name)
+    if model_name in _MODEL_METADATA:
+        _base = dict(_MODEL_METADATA[model_name])
+        if _user:
+            # P9-P2-7: context_length NIEMALS von User ueberschreiben
+            _user_filtered = {
+                k: v for k, v in _user.items()
+                if k != "context_length"
+            }
+            _base.update(_user_filtered)
+        return _base
+    if _user:
+        return dict(_user)
+    candidates = [k for k in _MODEL_METADATA if model_name.startswith(k)]
+    if candidates:
+        return dict(_MODEL_METADATA[max(candidates, key=len)])
+    return {}
+
+
+def _get_vram_status() -> dict | None:
+    """Live-VRAM: {total_gb, used_gb, free_gb} oder None bei Fehler."""
+    try:
+        import pynvml
+        pynvml.nvmlInit()
+        handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+        mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+        return {
+            "total_gb": round(mem.total / (1024**3), 2),
+            "used_gb": round(mem.used / (1024**3), 2),
+            "free_gb": round(mem.free / (1024**3), 2),
+        }
+    except Exception:
+        return None
+# === END PATCH P6-P1-1 ===
 
 
 def _looks_like_loop(
@@ -67890,7 +70137,10 @@ def _looks_like_loop(
     return False, ""
 
 
-def _resolve_summarize_model(preferred, available):
+def _resolve_summarize_model(preferred, available, language=None):
+    """P9-P2-5: language-Parameter fuer sprachspezifische Priority.
+    Arabisch/Hebraeisch -> llama3.1 (besser als qwen2.5).
+    Andere -> bestehende Priority."""
     """Wählt ein geeignetes Ollama-Modell für Zusammenfassungen.
 
     Regeln:
@@ -67906,6 +70156,13 @@ def _resolve_summarize_model(preferred, available):
     _explicit = bool(preferred) and preferred != "auto"
     if _explicit and preferred in available:
         return preferred, f"User-Wahl '{preferred}' verfügbar"
+    # P9-P2-5: Sprachspezifische Priority
+    _p9_lang = (language or "").strip().lower()[:2]
+    if _p9_lang in ("ar", "he", "fa"):
+        for candidate in ("llama3.1:8b", "llama3.1:latest"):
+            if candidate in available:
+                return candidate, f"Sprach-Priority {_p9_lang} -> {candidate}"
+    # END P9-P2-5
     for candidate in _SUMMARIZE_MODEL_PRIORITY:
         if candidate in available:
             if _explicit:
@@ -67917,7 +70174,16 @@ def _resolve_summarize_model(preferred, available):
     for candidate in available:
         if any(h in candidate.lower() for h in _SUMMARIZE_EXCLUDE_HINTS):
             continue
+        # P11-P1d-A: unsuitable_for_summary ausschliessen
+        _p11d_chk = globals().get("_is_unsuitable_for_summary")
+        if _p11d_chk is not None:
+            try:
+                if _p11d_chk(candidate):
+                    continue
+            except Exception:
+                pass
         return candidate, f"Auto-Fallback → '{candidate}' (kein PRIORITY-Treffer)"
+    # END P11-P1d-A
     return None, "Kein geeignetes Modell gefunden"
 
 
@@ -67926,6 +70192,2660 @@ def _resolve_translation_model(preferred, available):
     """Waehlt ein Ollama-Modell fuer Uebersetzungen."""
     return _resolve_summarize_model(preferred, available)
 # === END PATCH A1 ===
+
+
+# PATCH P6-P1-2: model-details-dialog
+def _show_model_details_dialog(parent, model_name: str, host: str | None = None):
+    """Info-Fenster mit Modell-Details + Live-VRAM-Status.
+
+    ``parent`` darf entweder das Tk-Root (``DragonWhispererGUI``) oder
+    ein Toplevel sein; die Theme-Auflösung ist defensiv.
+    """
+    import tkinter as tk
+
+    _host = host or _DEFAULT_OLLAMA_HOST  # noqa: F841  (Phase 3: /api/show)
+    _meta = _get_model_metadata(model_name)
+    _vram = _get_vram_status()
+
+    # PATCH P6-P2-1: shared theme resolver
+    theme = _resolve_dialog_theme(parent)
+
+    if theme is not None:
+        bg = getattr(theme, "BG_SECONDARY", "#2b2b2b")
+        fg = getattr(theme, "TEXT_PRIMARY", "#e0e0e0")
+        warn_fg = "#e57373"
+        font_main = ("Segoe UI", 10)
+        font_head = ("Segoe UI", 11, "bold")
+    else:
+        bg, fg, warn_fg = "#2b2b2b", "#e0e0e0", "#e57373"
+        font_main = ("TkDefaultFont", 10)
+        font_head = ("TkDefaultFont", 11, "bold")
+
+    # PATCH P6-P2-1: shared resolver
+    _tk_master = _resolve_parent_tk(parent)
+    top = tk.Toplevel(_tk_master)
+    top.title(f"Modell-Details: {model_name or '(kein Modell)'}")
+    top.geometry("580x460")
+    top.configure(bg=bg)
+    try:
+        top.transient(_tk_master)
+    except Exception:
+        pass
+
+    row = 0
+
+    def _put(lbl: str, val: str, *, warn: bool = False):
+        nonlocal row
+        tk.Label(top, text=lbl, bg=bg, fg=fg, font=font_main, anchor="w").grid(
+            row=row, column=0, sticky="w", padx=(15, 8), pady=2
+        )
+        tk.Label(
+            top, text=val, bg=bg, fg=(warn_fg if warn else fg),
+            font=font_main, anchor="w", justify="left",
+        ).grid(row=row, column=1, sticky="w", padx=(0, 15), pady=2)
+        row += 1
+
+    tk.Label(
+        top, text=model_name or "(kein Modell gewählt)",
+        bg=bg, fg=fg, font=font_head, anchor="w",
+    ).grid(row=row, column=0, columnspan=2, sticky="w", padx=15, pady=(12, 8))
+    row += 1
+
+    if not _meta:
+        _put("Herkunft:", "Nicht im Registry – nur Ollama-Basics")
+    else:
+        _put("Familie:", str(_meta.get("family", "?")))
+        _put("Parameter:", f"{_meta.get('params_b', '?')} B")
+        _put("Quantisierung:", str(_meta.get("quant", "?")))
+        ctx = int(_meta.get("context_length", 0) or 0)
+        _put("Kontext:", f"{ctx:,}".replace(",", ".") + " Tokens")
+        _put("Sprachen:", ", ".join(_meta.get("languages", ())) or "?")
+        _put("Stärken:", ", ".join(_meta.get("strengths", ())) or "?")
+        _put("VRAM (geschätzt):", f"{float(_meta.get('vram_estimate_gb', 0) or 0):.1f} GB")
+        if _meta.get("deprecated"):
+            rb = _meta.get("replaced_by", "?")
+            _put("Status:", f"⚠ DEPRECATED → ersetze durch '{rb}'", warn=True)
+
+    if _vram is not None:
+        _put(
+            "VRAM jetzt:",
+            f"belegt {_vram['used_gb']:.1f} / {_vram['total_gb']:.1f} GB "
+            f"(frei: {_vram['free_gb']:.1f} GB)",
+        )
+        need = float(_meta.get("vram_estimate_gb", 0) or 0)
+        if need > 0:
+            fits = _vram["free_gb"] >= need + 0.5
+            _put(
+                "Passt ins VRAM:",
+                "✓ ja" if fits else "✗ nein (CPU-Offload)",
+                warn=not fits,
+            )
+    else:
+        _put("VRAM jetzt:", "pynvml/NVML nicht verfügbar", warn=True)
+
+    tk.Button(
+        top, text="Schließen", command=top.destroy,
+        bg=getattr(theme, "BG_TERTIARY", "#3a3a3a") if theme else "#3a3a3a",
+        fg=fg, relief="flat", cursor="hand2", padx=14, pady=4,
+    ).grid(row=row + 1, column=0, columnspan=2, pady=14)
+
+    try:
+        top.grab_set()
+    except Exception:
+        pass
+# === END PATCH P6-P1-2 ===
+
+
+# PATCH P6-P2-1: shared resolvers for Tk-master + Theme
+def _resolve_parent_tk(parent):
+    """Liefert ein echtes Tk-Widget aus diversen Wrapper-Typen.
+
+    Reihenfolge: self selbst (hat .tk) → .dialog (BaseDialog) → .root/.parent/.window.
+    Wirft RuntimeError, wenn nichts gefunden wird.
+    """
+    if parent is None:
+        raise RuntimeError("_resolve_parent_tk: parent ist None")
+    if hasattr(parent, "tk"):
+        return parent
+    for _attr in ("dialog", "root", "_root", "parent", "window"):
+        _cand = getattr(parent, _attr, None)
+        if _cand is not None and hasattr(_cand, "tk"):
+            return _cand
+    raise RuntimeError(
+        f"_resolve_parent_tk: kein Tk-Widget in {type(parent).__name__}"
+    )
+
+
+def _resolve_dialog_theme(parent):
+    """Theme-Objekt aus GUI/Dialog/Kontext auflösen (best effort).
+
+    Fallback: Modul-Global CURRENT_THEME (existiert ab GUI-Init).
+    """
+    if parent is not None:
+        obj = getattr(parent, "current_theme", None)
+        if obj is not None:
+            return obj
+        for _attr in ("gui", "dialog"):
+            sub = getattr(parent, _attr, None)
+            if sub is not None:
+                t = getattr(sub, "current_theme", None)
+                if t is not None:
+                    return t
+    try:
+        return CURRENT_THEME  # noqa: F821 — Modul-Global, ab GUI-Init gesetzt
+    except NameError:
+        return None
+# === END PATCH P6-P2-1-helpers ===
+
+
+# PATCH P6-P2-2: mini-test (VRAM-Peak + Tokens/s)
+_MODEL_TEST_CACHE: dict[str, dict] = {}
+
+# PATCH P6-P2f-1: Cache-Persistenz
+_TEST_CACHE_PATH = Path.home() / ".config" / "dragonwhisperer" / "model_test_cache.json"
+
+
+def _save_test_cache() -> None:
+    """Persistiert _MODEL_TEST_CACHE auf Disk (best effort, silently fails)."""
+    try:
+        _TEST_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "version": 1,
+            "updated": time.time(),
+            "models": _MODEL_TEST_CACHE,
+        }
+        _TEST_CACHE_PATH.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2, default=str),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+
+def _load_test_cache() -> None:
+    """Lädt gecachte Test-Ergebnisse von Disk (idempotent)."""
+    try:
+        if not _TEST_CACHE_PATH.exists():
+            return
+        data = json.loads(_TEST_CACHE_PATH.read_text(encoding="utf-8"))
+        models = data.get("models") or {}
+        for name, entry in models.items():
+            if name not in _MODEL_TEST_CACHE:
+                _MODEL_TEST_CACHE[name] = entry
+    except Exception:
+        pass
+# === END PATCH P6-P2f-1-helper ===
+
+_MINI_TEST_PROMPT = "Count from 1 to 20, comma-separated. Only the numbers, no other text."
+
+# PATCH P7-P2a-1: Language Compliance Test — Prompts + Marker
+_LANG_TEST_PROMPTS = {
+    "ko": (
+        "서울 성수동에 도착했습니다. 여기는 무인 빵집으로 유명합니다. "
+        "가게에 들어가 보니 직원이 아무도 없었습니다. 빵집 이름은 "
+        "'Seongsu Bakery'였고, 계산은 키오스크로 했습니다. 저는 햄 "
+        "피자빵과 우유를 샀습니다.\n\n"
+        "그 다음 Nike 매장에 갔습니다. Halloween 시즌이라 거리에는 "
+        "호박, 해골, 유령 장식이 가득했습니다. 기와집 골목으로 "
+        "이동해서 옛날 한국 집 구조를 살펴봤습니다. 지붕 기와에는 "
+        "꽃 무늬가 새겨져 있었습니다.\n\n"
+        "벼룩시장에서는 중고 물건과 도자기를 팔고 있었고, 길거리 "
+        "버스킹도 열리고 있었습니다. 파전과 컵 마라탕을 먹었습니다. "
+        "마지막으로 한강에 가서 모터보트를 탔습니다.\n\n"
+        "이 내용을 3-4 문장으로 요약해주세요. 반드시 한국어로만 답하세요."
+    ),
+    "de": (
+        "Wir sind in Seongsu-dong in Seoul angekommen. Dieser Stadtteil ist "
+        "bekannt für seine unbemannten Bäckereien. Als wir den Laden "
+        "betraten, war kein einziger Mitarbeiter da. Die Bäckerei hieß "
+        "'Seongsu Bakery', und die Bezahlung erfolgte über einen Kiosk. "
+        "Ich kaufte ein Pizzabrot mit Schinken und Milch.\n\n"
+        "Danach gingen wir zu einem Nike-Geschäft. Es war "
+        "Halloween-Saison, und die Straßen waren voll mit Kürbissen, "
+        "Skeletten und Geisterdekorationen. Wir liefen durch eine Gasse mit "
+        "traditionellen koreanischen Häusern. Die Dachziegel waren mit "
+        "Blumenmustern verziert.\n\n"
+        "Auf dem Flohmarkt wurden gebrauchte Gegenstände und Keramik "
+        "verkauft, und es gab Straßenmusik. Wir aßen Pajeon und "
+        "Cup-Malatang. Zum Schluss fuhren wir zum Han-Fluss und machten "
+        "eine Motorboot-Tour.\n\n"
+        "Fasse dies in 3-4 Sätzen zusammen. Antworte nur auf Deutsch."
+    ),
+    "en": (
+        "We arrived in Seongsu-dong, Seoul. This neighborhood is famous "
+        "for its unmanned bakeries. When we entered the shop, there was "
+        "not a single employee. The bakery was called 'Seongsu Bakery', "
+        "and payment was made through a kiosk. I bought a pizza bread "
+        "with ham and some milk.\n\n"
+        "After that, we went to a Nike store. It was Halloween season, "
+        "and the streets were full of pumpkins, skeletons, and ghost "
+        "decorations. We walked through an alley with traditional Korean "
+        "houses. The roof tiles were decorated with flower patterns.\n\n"
+        "At the flea market, used items and ceramics were being sold, "
+        "and there was street busking. We ate pajeon and cup malatang. "
+        "Finally, we went to the Han River and took a motorboat ride.\n\n"
+        "Summarize this in 3-4 sentences. Answer only in English."
+    ),
+}
+
+_LANG_MARKERS_DE = frozenset({
+    "der", "die", "das", "und", "ist", "sind", "war", "waren",
+    "hat", "haben", "ein", "eine", "nicht", "auch", "mit",
+    "auf", "zu", "von", "bei", "f\u00fcr", "wir", "ich", "sie", "es",
+})
+_LANG_MARKERS_EN = frozenset({
+    "the", "and", "is", "are", "was", "were", "of", "to", "in",
+    "we", "i", "it", "that", "this", "with", "for", "on", "at",
+})
+
+# PATCH P7-P2a-1b: Per-Sprache Pass-Threshold.
+# KO = Hangul-Zeichen-Anteil (sauberes Koreanisch: 85-95%)
+# DE/EN = Funktionswort-Anteil (sauberes DE/EN: 40-55%)
+_LANG_PASS_THRESHOLD = {"ko": 0.6, "de": 0.35, "en": 0.35}
+# PATCH P7-P2a-1c: Mindest-Output-Laenge (3-4 Saetze ~ 100+ Zeichen)
+_LANG_OUTPUT_MIN_LEN = 100
+
+
+def _vram_sampler(stop_event, samples: list) -> None:
+    """Sample VRAM used_gb alle 100 ms. Daemon-Thread."""
+    try:
+        import pynvml
+        pynvml.nvmlInit()
+        handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+    except Exception:
+        return
+    try:
+        while not stop_event.is_set():
+            try:
+                mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
+                samples.append(mem.used / (1024 ** 3))
+            except Exception:
+                pass
+            time.sleep(0.1)
+    finally:
+        try:
+            pynvml.nvmlShutdown()
+        except Exception:
+            pass
+
+
+def _suggest_alternative(model: str, free_gb: float) -> str | None:
+    """Findet ein kleineres Modell aus dem Registry mit passender Sprache."""
+    meta = _get_model_metadata(model)
+    if not meta:
+        return None
+    langs = set(meta.get("languages", ()))
+    strengths = set(meta.get("strengths", ()))
+    best = None
+    best_vram = float("inf")
+    for cand_name, cand_meta in _MODEL_METADATA.items():
+        if cand_name == model or cand_meta.get("deprecated"):
+            continue
+        if cand_meta.get("vram_estimate_gb", 0) > free_gb + 0.5:
+            continue
+        # Sprache muss sich überschneiden
+        if not (langs & set(cand_meta.get("languages", ()))):
+            continue
+        # Bevorzuge gleiche Strength
+        if not (strengths & set(cand_meta.get("strengths", ()))):
+            continue
+        if cand_meta["vram_estimate_gb"] < best_vram:
+            best = cand_name
+            best_vram = cand_meta["vram_estimate_gb"]
+    return best
+
+
+_MODEL_SHOW_CACHE: dict[str, dict] = {}
+
+
+def _fetch_ollama_ps(host: str, timeout: float = 2.0) -> list[dict] | None:
+    """Liefert aktuell geladene Modelle via /api/ps.
+
+    Jeder Eintrag: {name, size_gb, vram_gb, expires_in_s (negativ wenn abgelaufen)}
+    """
+    import urllib.request
+    from datetime import datetime, timezone
+    _host = (host or _DEFAULT_OLLAMA_HOST).rstrip("/")
+    if not _host.startswith(("http://", "https://")):
+        return None
+    try:
+        req = urllib.request.Request(f"{_host}/api/ps", method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+    out = []
+    now = datetime.now(timezone.utc)
+    for m in data.get("models") or []:
+        _name = m.get("name") or m.get("model") or "?"
+        _vram = (m.get("size_vram") or 0) / (1024 ** 3)
+        _total = (m.get("size") or 0) / (1024 ** 3)
+        _exp = m.get("expires_at")
+        _secs = None
+        if _exp:
+            try:
+                dt = datetime.fromisoformat(_exp.replace("Z", "+00:00"))
+                _secs = (dt - now).total_seconds()
+            except Exception:
+                pass
+        out.append({
+            "name": _name,
+            "size_gb": round(_total, 2),
+            "vram_gb": round(_vram, 2),
+            "expires_in_s": _secs,
+        })
+    return out
+
+
+def _fetch_ollama_show(model: str, host: str, timeout: float = 3.0) -> dict | None:
+    """Liefert Modell-Fakten via POST /api/show. Cached pro Modell."""
+    if model in _MODEL_SHOW_CACHE:
+        return _MODEL_SHOW_CACHE[model]
+    import urllib.request
+    _host = (host or _DEFAULT_OLLAMA_HOST).rstrip("/")
+    if not _host.startswith(("http://", "https://")):
+        return None
+    try:
+        payload = json.dumps({"model": model}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{_host}/api/show", data=payload, method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+    _MODEL_SHOW_CACHE[model] = data
+    return data
+
+
+def _unload_model_sync(host: str, model: str, timeout: float = 2.0) -> None:
+    """Sendet keep_alive=0 an das Modell, um es aus dem VRAM zu entladen.
+
+    PATCH P6-P2k-2: Wird vor sequentiellen Tests aufgerufen, damit die
+    Baseline sauber ist. Best effort, blockiert max ``timeout`` Sekunden.
+    """
+    import urllib.request
+    _host = (host or _DEFAULT_OLLAMA_HOST).rstrip("/")
+    if not _host.startswith(("http://", "https://")):
+        return
+    try:
+        payload = json.dumps({
+            "model": model, "prompt": "", "keep_alive": 0,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{_host}/api/generate", data=payload, method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        urllib.request.urlopen(req, timeout=timeout).read()  # nosec B310
+    except Exception:
+        pass
+
+
+def _fetch_system_info() -> dict:
+    """GPU, Driver, CUDA, RAM, CPU (best effort)."""
+    info: dict = {
+        "gpu_name": None, "driver": None, "cuda": None,
+        "ram_total_gb": None, "ram_free_gb": None,
+        "cpu_count": None,
+    }
+    try:
+        import pynvml
+        pynvml.nvmlInit()
+        h = pynvml.nvmlDeviceGetHandleByIndex(0)
+        _n = pynvml.nvmlDeviceGetName(h)
+        info["gpu_name"] = _n.decode() if isinstance(_n, bytes) else _n
+        _d = pynvml.nvmlSystemGetDriverVersion()
+        info["driver"] = _d.decode() if isinstance(_d, bytes) else _d
+        try:
+            _c = pynvml.nvmlSystemGetCudaDriverVersion()
+            info["cuda"] = f"{_c // 1000}.{(_c % 1000) // 10}"
+        except Exception:
+            pass
+        pynvml.nvmlShutdown()
+    except Exception:
+        pass
+    try:
+        import psutil
+        vm = psutil.virtual_memory()
+        info["ram_total_gb"] = round(vm.total / (1024 ** 3), 1)
+        info["ram_free_gb"] = round(vm.available / (1024 ** 3), 1)
+    except Exception:
+        pass
+    try:
+        import os
+        info["cpu_count"] = os.cpu_count()
+    except Exception:
+        pass
+    return info
+
+
+def _estimate_summary_time(load_s: float | None, tps: float,
+                           output_tokens: int = 500,
+                           prefill_s: float = 1.5) -> dict:
+    """Grobe Zeit-Schätzung für echte Summary (keine Messung!).
+
+    Berücksichtigt: Kaltstart (load) + Prefill (fix) + Generate (tokens/tps).
+    Der Mini-Test nutzt num_predict=64; echte Summary nutzt ~2048.
+    """
+    if tps <= 0:
+        return {"seconds": None, "breakdown": "keine t/s-Messung verfügbar"}
+    _load = load_s if load_s is not None else 2.0
+    _gen = output_tokens / tps
+    return {
+        "seconds": round(_load + prefill_s + _gen, 1),
+        "gen_s": round(_gen, 1),
+        "load_s": round(_load, 1),
+        "prefill_s": prefill_s,
+        "output_tokens": output_tokens,
+    }
+
+
+def _classify_speed(tps: float) -> tuple[str, str]:
+    """Gibt (class, label) für Tokens/s zurück."""
+    if tps <= 0:
+        return "unknown", "— (keine Messung)"
+    if tps < 5:
+        return "slow", f"🐌 langsam ({tps:.1f} t/s) – für Zusammenfassungen zäh"
+    if tps < 20:
+        return "medium", f"🚶 mittel ({tps:.1f} t/s) – spürbare Wartezeit"
+    if tps < 50:
+        return "fast", f"🏃 schnell ({tps:.1f} t/s) – gut interaktiv nutzbar"
+    return "very_fast", f"⚡ sehr schnell ({tps:.1f} t/s) – kaum Wartezeit"
+
+
+def _classify_mode(mode: str) -> str:
+    """Gibt eine erklärende Beschreibung für den Modus zurück."""
+    return {
+        "gpu": "⚡ GPU (Modell passt komplett ins VRAM – volle Geschwindigkeit)",
+        "partial": ("⚡ Partial (GPU + CPU) – Modell passt teilweise ins VRAM, "
+                    "~2–3× langsamer als reines GPU"),
+        "cpu": ("🐢 CPU (Modell passt nicht ins VRAM – komplett auf CPU, "
+                "~5–10× langsamer)"),
+        "unknown": ("❓ Modus unbekannt (kein Registry-Eintrag für VRAM-Schätzung)"),
+    }.get(mode, mode)
+
+
+def _classify_test_error(msg: str) -> tuple[str, str, str]:
+    """Kategorisiert Fehler in (category, kurztext, lösungshinweis)."""
+    m = (msg or "").lower()
+    if "connection" in m or "refused" in m or "econnrefused" in m:
+        return ("connection", "Ollama-Server nicht erreichbar",
+                "Starten mit: ollama serve\n"
+                "Prüfen mit: ps aux | grep ollama")
+    if "not found" in m or ("model" in m and "not" in m and "pull" in m):
+        return ("not_found", "Modell nicht installiert",
+                "Installieren mit: ollama pull <model>")
+    if "timeout" in m or "timed out" in m:
+        return ("timeout", "Timeout (180s überschritten)",
+                "Modell evtl. zu groß für das System.\n"
+                "Alternative: kleineres Modell wählen")
+    if "cuda" in m or "out of memory" in m or "oom" in m:
+        return ("oom", "VRAM erschöpft (Out of Memory)",
+                "Kleineres Modell wählen oder andere GPU-Prozesse beenden")
+    if "invalid" in m or "parse" in m or "json" in m:
+        return ("parse", "Antwort nicht parsebar",
+                "Ollama-Version prüfen: ollama --version")
+    return ("unknown", "Unbekannter Fehler", msg or "—")
+
+
+def _validate_counting_output(text: str) -> dict:
+    """Prüft, ob der Mini-Test-Output die Zahlen 1–20 enthält."""
+    import re
+    nums = set()
+    for _m in re.findall(r"\b(\d{1,3})\b", text or ""):
+        try:
+            _n = int(_m)
+            if 1 <= _n <= 20:
+                nums.add(_n)
+        except ValueError:
+            continue
+    expected = set(range(1, 21))
+    missing = sorted(expected - nums)
+    out_len = len((text or "").strip())
+    # Grund-Heuristik für Fehlschlag
+    if not missing:
+        reason = "ok"
+    elif out_len < 20:
+        reason = "leer_oder_zu_kurz"
+    elif len(nums) == 0:
+        reason = "keine_zahlen"
+    elif len(missing) > 15:
+        reason = "viele_luecken"
+    else:
+        reason = "einzelne_luecken"
+    return {
+        "ok": not missing,
+        "found": len(nums),
+        "expected": 20,
+        "missing": missing[:5],
+        "reason": reason,
+        "output_length": out_len,
+    }
+
+
+# PATCH P7-P2a-1: Language Compliance Test — Measure + Runner
+def _measure_language_compliance(text: str, lang: str) -> tuple[float, dict]:
+    """Misst Sprach-Compliance. Return (ratio, details)."""
+    text = text or ""
+    if lang == "ko":
+        hangul = sum(1 for c in text if "\uAC00" <= c <= "\uD7AF")
+        latin = sum(1 for c in text if c.isascii() and c.isalpha())
+        denom = hangul + latin
+        return (hangul / denom if denom else 0.0), {
+            "hangul_chars": hangul, "latin_chars": latin,
+            "basis": "hangul/(hangul+latin)",
+        }
+    words = [
+        w.strip(".,!?;:\"'()[]{}").lower()
+        for w in text.split() if w.strip()
+    ]
+    if not words:
+        return 0.0, {"words": 0}
+    if lang == "de":
+        marker_count = sum(1 for w in words if w in _LANG_MARKERS_DE)
+        umlaut_bonus = sum(1 for c in text if c in "\u00e4\u00f6\u00fc\u00df\u00c4\u00d6\u00dc") / max(len(text), 1) * 5
+        return min(marker_count / len(words) + umlaut_bonus, 1.0), {
+            "marker_words": marker_count, "words": len(words),
+        }
+    if lang == "en":
+        marker_count = sum(1 for w in words if w in _LANG_MARKERS_EN)
+        umlaut_penalty = sum(1 for c in text if c in "\u00e4\u00f6\u00fc\u00df\u00c4\u00d6\u00dc") / max(len(text), 1)
+        return min(marker_count / len(words) - umlaut_penalty, 1.0), {
+            "marker_words": marker_count, "words": len(words),
+        }
+    return 0.0, {}
+
+
+def _test_one_language(model: str, lang: str, host: str) -> dict:
+    """Blockierender Sprach-Test fuer ein Modell. Return dict."""
+    import urllib.request as _ur
+    meta = _get_model_metadata(model)
+    num_predict = 300 if meta.get("thinking") else 200
+    prompt = _LANG_TEST_PROMPTS.get(lang, _LANG_TEST_PROMPTS["ko"])
+    payload = json.dumps({
+        "model": model, "prompt": prompt, "stream": False,
+        "keep_alive": "0s",
+        "options": {"num_predict": num_predict, "temperature": 0.0},
+    }).encode()
+    req = _ur.Request(
+        f"{host}/api/generate", data=payload,
+        headers={"Content-Type": "application/json"}, method="POST",
+    )
+    t0 = time.time()
+    try:
+        with _ur.urlopen(req, timeout=120) as resp:  # nosec B310
+            data = json.loads(resp.read())
+    except Exception as e:
+        return {"ok": False, "model": model, "lang": lang, "error": str(e)[:200]}
+    elapsed = time.time() - t0
+    output = (data.get("response") or "").strip()
+    ratio, details = _measure_language_compliance(output, lang)
+    _threshold = _LANG_PASS_THRESHOLD.get(lang, 0.6)  # PATCH P7-P2a-1b
+    passed = ratio > _threshold and len(output) > _LANG_OUTPUT_MIN_LEN
+    ec = data.get("eval_count", 0) or 0
+    ed = data.get("eval_duration", 0) or 0
+    tps = ec / (ed / 1e9) if ed > 0 else 0.0
+    return {
+        "ok": True, "model": model, "lang": lang,
+        "output": output, "output_len": len(output),
+        "ratio": ratio, "details": details, "passed": passed,
+        "tps": round(tps, 2), "elapsed_s": round(elapsed, 2),
+    }
+
+
+def _run_language_compliance_test(
+    langs: str = "ko",
+    models: list | None = None,
+    host: str | None = None,
+    save: bool = False,
+    skip_unsuitable: bool = False,
+) -> int:
+    """PATCH P7-P2a-1: Terminal-Runner fuer Language Compliance Test."""
+    host = (host or _DEFAULT_OLLAMA_HOST).rstrip("/")
+    lang_list = [x.strip() for x in (langs or "ko").split(",") if x.strip()]
+    if not all(l in _LANG_TEST_PROMPTS for l in lang_list):
+        print(f"ERROR: Ungueltige Sprachen: {langs}", file=sys.stderr)
+        return 1
+    if models:
+        model_list = list(models)
+    else:
+        try:
+            model_list = _fetch_ollama_model_names(host) or []
+        except Exception:
+            model_list = []
+    if not model_list:
+        print("ERROR: Keine Modelle gefunden", file=sys.stderr)
+        return 1
+    if skip_unsuitable:
+        model_list = [m for m in model_list if not _is_unsuitable_for_summary(m)]
+
+    print(f"\n{'=' * 80}")
+    print(f"Language Compliance Test — {len(model_list)} Modelle x {len(lang_list)} Sprachen")
+    print(f"Host: {host}")
+    print(f"{'=' * 80}\n")
+
+    results = []
+    for i, model in enumerate(model_list, 1):
+        for lang in lang_list:
+            print(f"[{i:>2}/{len(model_list)}] {model:<48} {lang.upper()}",
+                  end="", flush=True)
+            r = _test_one_language(model, lang, host)
+            results.append(r)
+            if not r.get("ok"):
+                print(f" -> ERROR: {r.get('error', '')[:60]}")
+                continue
+            st = "OK" if r["passed"] else "FAIL"
+            print(f" -> {st} {r['ratio'] * 100:>5.0f}% | {r['output_len']:>4}ch | {r['tps']:>5.1f}t/s")
+
+    print(f"\n{'=' * 80}\nBESTE PRO SPRACHE\n{'=' * 80}")
+    for lang in lang_list:
+        passed = sorted(
+            [r for r in results if r.get("ok") and r.get("lang") == lang and r.get("passed")],
+            key=lambda x: (-x["ratio"], -x["tps"]),
+        )
+        print(f"\n{lang.upper()}:")
+        if not passed:
+            print("  KEINE Modelle bestanden")
+        for r in passed[:5]:
+            print(f"  {r['model']:<45} {r['ratio'] * 100:>5.0f}% | {r['tps']:>5.1f} t/s")
+
+    if save:
+        out = Path.home() / ".config" / "dragonwhisperer" / "language_compliance_test.json"
+        try:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps({
+                "version": 1,
+                "langs": lang_list,
+                "host": host,
+                "results": results,
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"\nGespeichert: {out}")
+        except Exception as e:
+            print(f"WARN: Save fehlgeschlagen: {e}", file=sys.stderr)
+
+    fails = sum(1 for r in results if r.get("ok") and not r.get("passed"))
+    return 0 if fails == 0 else 1
+
+
+def _run_model_mini_test_worker(model: str, host: str, state: dict, state_lock) -> None:
+    """Blocking. Läuft im Daemon-Thread. Berührt Tk nie direkt.
+
+    Mutiert ``state`` unter ``state_lock``:
+      stage: 'init' | 'generate' | 'done'
+      vram_now_gb: float
+      done: bool
+      result: dict | None
+    """
+    import urllib.request
+    _host = (host or _DEFAULT_OLLAMA_HOST).rstrip("/")
+    if not _host.startswith(("http://", "https://")):
+        with state_lock:
+            state["done"] = True
+            state["result"] = {
+                "ok": False, "model": model,
+                "error": f"Ungültiger Host: {host!r}",
+            }
+        return
+
+    baseline = 0.0
+    total_gb = 0.0
+    try:
+        import pynvml
+        pynvml.nvmlInit()
+        _h = pynvml.nvmlDeviceGetHandleByIndex(0)
+        _mem = pynvml.nvmlDeviceGetMemoryInfo(_h)
+        baseline = _mem.used / (1024 ** 3)
+        total_gb = _mem.total / (1024 ** 3)
+        pynvml.nvmlShutdown()
+    except Exception:
+        pass
+
+    stop_evt = threading.Event()
+    samples: list = []
+    sampler = threading.Thread(
+        target=_vram_sampler, args=(stop_evt, samples),
+        daemon=True, name=f"VRAMSampler-{model}",
+    )
+    sampler.start()
+
+    t0 = time.time()
+    t_first_content = None
+    n_tokens = 0
+    eval_duration_ns = 0
+    output_parts: list[str] = []
+    thinking_parts: list[str] = []  # PATCH P6-P2j-1b
+    thinking_used = False
+    error = None
+    _meta_pre = _get_model_metadata(model)
+    _is_thinking = bool(_meta_pre.get("thinking"))
+    # PATCH P6-P2i-4: Thinking-Models brauchen mehr Token-Budget
+    _num_predict = 1024 if _is_thinking else 96  # PATCH P6-P2k-1a (war 64)
+    try:
+        payload = json.dumps({
+            "model": model,
+            "prompt": _MINI_TEST_PROMPT,
+            "stream": True,
+            "keep_alive": "0s",  # PATCH P6-P2b-1: deterministisch
+            "options": {"num_predict": _num_predict, "temperature": 0.0},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{_host}/api/generate",
+            data=payload,
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=180) as resp:  # nosec B310
+            for raw in resp:
+                if not raw.strip():
+                    continue
+                try:
+                    chunk = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    continue
+                # PATCH P6-P2i-4: thinking separat behandeln
+                _think = chunk.get("thinking") or ""
+                if _think:
+                    thinking_used = True
+                    thinking_parts.append(_think)  # PATCH P6-P2j-1c
+                    if t_first_content is None:
+                        t_first_content = time.time()
+                _resp = chunk.get("response") or ""
+                if _resp:
+                    output_parts.append(_resp)
+                    if t_first_content is None:
+                        t_first_content = time.time()
+                if chunk.get("done"):
+                    n_tokens = int(chunk.get("eval_count", 0) or 0)
+                    eval_duration_ns = int(chunk.get("eval_duration", 0) or 0)
+                    break
+                with state_lock:
+                    state["stage"] = "generate"
+                    if samples:
+                        state["vram_now_gb"] = max(samples)
+    except Exception as e:
+        error = f"{type(e).__name__}: {e}"
+    finally:
+        stop_evt.set()
+        sampler.join(timeout=1.5)
+
+    # PATCH P6-P2c-3: auch bei Fehler baseline + peak sichern
+
+    t_end = time.time()
+    peak = max(samples) if samples else baseline
+    delta = max(0.0, peak - baseline)
+    tps = (n_tokens / (eval_duration_ns / 1e9)) if eval_duration_ns > 0 else 0.0
+
+    meta = _get_model_metadata(model)
+    estimate = float(meta.get("vram_estimate_gb", 0) or 0)
+    # PATCH P6-P2i-1b: VRAM-Sättigung > 90% → immer partial
+    _sat_ratio = (peak / total_gb) if total_gb > 0 else 0.0
+    # PATCH P6-P2m-1a: was_loaded-Erkennung + tps-Fallback
+    _was_already_loaded = (baseline > 1.0 and delta < 0.3)
+    if _was_already_loaded:
+        if tps >= 40:
+            mode = "gpu"
+        elif tps < 15:
+            mode = "cpu"
+        else:
+            mode = "partial"
+    elif _sat_ratio >= 0.90:
+        mode = "partial"
+    elif estimate > 0:
+        if delta >= estimate * 0.8:
+            mode = "gpu"
+        elif delta >= 0.3:
+            mode = "partial"
+        else:
+            mode = "cpu"
+    else:
+        # Kein Registry-Eintrag: tps als Indikator
+        if tps >= 40:
+            mode = "gpu"
+        elif tps < 15:
+            mode = "cpu"
+        else:
+            mode = "unknown"
+
+    _output = "".join(output_parts).strip()
+    # PATCH P6-P2j-1d: Thinking-Preview
+    _thinking_preview = "".join(thinking_parts)[:200] if thinking_parts else ""
+    _speed_class, _speed_label = _classify_speed(tps)
+    _err_cat, _err_text, _err_hint = (
+        _classify_test_error(error) if error
+        else ("", "", "")
+    )
+    result = {
+        "ok": error is None,
+        "model": model,
+        "error": error,
+        "error_category": _err_cat,
+        "error_text": _err_text,
+        "error_hint": _err_hint,
+        "output": _output,
+        "thinking_preview": _thinking_preview,  # PATCH P6-P2j-1e
+        "validation": _validate_counting_output(_output),
+        "thinking_used": thinking_used,
+        "speed_class": _speed_class,
+        "speed_label": _speed_label,
+        "mode_label": _classify_mode(mode),
+        "n_tokens": n_tokens,
+        "tokens_per_sec": round(tps, 2),
+        "wall_total_s": round(t_end - t0, 2),
+        "load_s": round(t_first_content - t0, 2) if t_first_content else None,
+        "baseline_vram_gb": round(baseline, 2),
+        "peak_vram_gb": round(peak, 2),
+        "delta_vram_gb": round(delta, 2),
+        "total_vram_gb": round(total_gb, 2),
+        "vram_saturation": round(_sat_ratio, 3),
+        "was_already_loaded": _was_already_loaded,  # PATCH P6-P2m-1b
+        "mode": mode,
+        "timestamp": t_end,
+    }
+    _MODEL_TEST_CACHE[model] = result
+    # PATCH P6-P2h-1: Test-Ergebnis loggen (maschinenlesbar)
+    try:
+        logger.info("[MINI-TEST-RESULT] %s",
+                    json.dumps(result, ensure_ascii=False, default=str))
+    except Exception:
+        pass
+    # PATCH P6-P2f-1: Cache auf Disk persistieren
+    _save_test_cache()
+    with state_lock:
+        state["stage"] = "done"
+        state["done"] = True
+        state["result"] = result
+
+
+def _show_model_mini_test_dialog(parent, model: str, host: str | None = None, on_close=None):
+    """Toplevel mit Progress + VRAM-Peak. Startet Worker, pollt via .after()."""
+    import tkinter as tk
+    if not model:
+        return
+
+    try:
+        _tk_master = _resolve_parent_tk(parent)
+    except RuntimeError as e:
+        logger.warning("[MINI-TEST] %s", e)
+        return
+
+    theme = _resolve_dialog_theme(parent)
+    bg = getattr(theme, "BG_SECONDARY", "#2b2b2b") if theme else "#2b2b2b"
+    fg = getattr(theme, "TEXT_PRIMARY", "#e0e0e0") if theme else "#e0e0e0"
+    bg3 = getattr(theme, "BG_TERTIARY", "#3a3a3a") if theme else "#3a3a3a"
+    accent = getattr(theme, "TEXT_ACCENT", "#4fc3f7") if theme else "#4fc3f7"
+    err_fg = "#e57373"
+    font_main = ("Segoe UI", 10)
+    font_bold = ("Segoe UI", 10, "bold")
+
+    top = tk.Toplevel(_tk_master)
+    top.title(f"Mini-Test: {model}")
+    top.geometry("520x300")
+    top.configure(bg=bg)
+    try:
+        top.transient(_tk_master)
+    except Exception:
+        pass
+
+    tk.Label(top, text=model, bg=bg, fg=accent, font=font_bold).pack(
+        anchor="w", padx=15, pady=(12, 2)
+    )
+    tk.Label(
+        top, text="Modell laden · VRAM-Peak messen · Tokens/s",
+        bg=bg, fg=fg, font=font_main,
+    ).pack(anchor="w", padx=15, pady=(0, 10))
+
+    lbl_stage = tk.Label(top, text="⏳ Starte…", bg=bg, fg=fg, font=font_bold)
+    lbl_stage.pack(anchor="w", padx=15, pady=2)
+    lbl_vram = tk.Label(top, text="VRAM: —", bg=bg, fg=fg, font=font_main)
+    lbl_vram.pack(anchor="w", padx=15, pady=2)
+    lbl_result = tk.Label(
+        top, text="", bg=bg, fg=fg, font=font_main,
+        justify="left", anchor="w", wraplength=480,
+    )
+    lbl_result.pack(anchor="w", padx=15, pady=(8, 2), fill="x", expand=True)
+
+    btn_close = tk.Button(
+        top, text="Schließen",
+        bg=bg3, fg=fg, relief="flat", cursor="hand2",
+        padx=14, pady=4, state="disabled",
+    )
+    btn_close.pack(side="bottom", pady=10)
+
+    state = {"stage": "init", "vram_now_gb": 0.0, "done": False, "result": None}
+    state_lock = threading.Lock()
+
+    def _on_close():
+        try:
+            top.destroy()
+        except tk.TclError:
+            pass
+        if on_close:
+            try:
+                on_close()
+            except Exception:
+                pass
+
+    top.protocol("WM_DELETE_WINDOW", _on_close)
+    btn_close.config(command=_on_close)
+
+    worker = threading.Thread(
+        target=_run_model_mini_test_worker,
+        args=(model, host, state, state_lock),
+        daemon=True, name=f"MiniTest-{model}",
+    )
+    worker.start()
+
+    mode_label = {"gpu": "GPU", "partial": "Partial (GPU+CPU)",
+                  "cpu": "CPU", "unknown": "?"}
+
+    def _tick():
+        try:
+            if not top.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        with state_lock:
+            snapshot = dict(state)
+        if snapshot.get("done"):
+            res = snapshot.get("result") or {}
+            if res.get("ok"):
+                lbl_stage.config(text="✓ Fertig", fg=accent)
+                load = res.get("load_s")
+                load_str = f" · Load {load}s" if load is not None else ""
+                txt = (
+                    f"{res.get('tokens_per_sec', 0)} t/s · "
+                    f"Peak {res.get('peak_vram_gb', 0):.2f} GB "
+                    f"(+{res.get('delta_vram_gb', 0):.2f} GB) · "
+                    f"{mode_label.get(res.get('mode', 'unknown'), '?')}\n"
+                    f"{res.get('n_tokens', 0)} Tokens · "
+                    f"{res.get('wall_total_s', 0)} s wall{load_str}"
+                )
+                lbl_result.config(text=txt, fg=fg)
+                lbl_vram.config(text=f"VRAM-Peak: {res.get('peak_vram_gb', 0):.2f} GB")
+            else:
+                lbl_stage.config(text="✗ Fehler", fg=err_fg)
+                lbl_result.config(text=str(res.get("error", "unbekannt")), fg=err_fg)
+            btn_close.config(state="normal")
+            return
+        stage = snapshot.get("stage", "init")
+        lbl_stage.config(text={
+            "init": "⏳ Starte…", "generate": "⚡ Generiere…",
+        }.get(stage, stage))
+        v = snapshot.get("vram_now_gb", 0.0)
+        if v > 0:
+            lbl_vram.config(text=f"VRAM jetzt: {v:.2f} GB")
+        top.after(200, _tick)
+
+    top.after(100, _tick)
+    try:
+        top.grab_set()
+    except Exception:
+        pass
+# === END PATCH P6-P2-2 ===
+
+
+# PATCH P6-P2b-1b: model-dashboard (vereint Details + Test + Liste + Output)
+def _show_model_dashboard(parent, initial_model: str = "", host: str | None = None,
+                          start_test: bool = False, on_model_choose=None):
+    """Zentrales Modell-Fenster: Liste links, Details/VRAM/Test rechts."""
+    import tkinter as tk
+    from tkinter import ttk
+
+    try:
+        _tk_master = _resolve_parent_tk(parent)
+    except RuntimeError as e:
+        logger.warning("[DASHBOARD] %s", e)
+        return
+
+    theme = _resolve_dialog_theme(parent)
+    def _c(attr, default):
+        return getattr(theme, attr, default) if theme else default
+    bg = _c("BG_SECONDARY", "#2b2b2b")
+    fg = _c("TEXT_PRIMARY", "#e0e0e0")
+    fg2 = _c("TEXT_SECONDARY", "#a0a0a0")
+    bg3 = _c("BG_TERTIARY", "#3a3a3a")
+    accent = _c("TEXT_ACCENT", "#4fc3f7")
+    warn = "#e57373"
+    ok_g = "#81c784"
+    f_small = ("Segoe UI", 9)
+    f_main = ("Segoe UI", 10)
+    f_bold = ("Segoe UI", 10, "bold")
+    f_head = ("Segoe UI", 12, "bold")
+
+    _host = (host or _DEFAULT_OLLAMA_HOST).rstrip("/")
+
+    top = tk.Toplevel(_tk_master)
+    top.title("🧠 Model-Dashboard")
+    top.geometry("1000x720")
+    top.minsize(820, 560)
+    top.configure(bg=bg)
+    try:
+        top.transient(_tk_master)
+    except Exception:
+        pass
+
+    # --- State ---------------------------------------------------
+    _load_test_cache()  # PATCH P6-P2f-1: gecachte Ergebnisse laden
+    all_models: list[str] = []
+    try:
+        _fetched = _fetch_ollama_model_names(_host, timeout=2.0)
+    except Exception:
+        _fetched = None
+    if _fetched:
+        all_models = list(_fetched)
+    else:
+        all_models = list(_MODEL_METADATA.keys())
+    filtered_models: list[str] = list(all_models)
+    current_model = {"name": (initial_model or "").strip()}
+    if current_model["name"] and current_model["name"] not in all_models:
+        all_models.insert(0, current_model["name"])
+        filtered_models.insert(0, current_model["name"])
+
+    test_state = {"stage": "init", "vram_now_gb": 0.0, "done": False,
+                  "result": None, "running": False}
+    test_lock = threading.Lock()
+    # PATCH P6-P2p-2a: State für "Alle testen"-Fortschritt
+    all_test_state = {
+        "active": False, "total": 0, "done": 0, "skipped": 0,
+        "failed": 0, "current": None, "queue": [],
+        "started_at": None, "durations": [],
+        "skipped_details": {"unsuitable": 0, "cache": 0},  # PATCH P6-P2q-3a
+    }
+
+    # --- Layout --------------------------------------------------
+    # PATCH P6-P2d-2: System-Info-Zeile (kompakt, oben)
+    _sys = _fetch_system_info()
+    _sys_parts = []
+    if _sys["gpu_name"]:
+        _sys_parts.append(_sys["gpu_name"])
+    if _sys["ram_total_gb"]:
+        _sys_parts.append(f"{_sys['ram_total_gb']:.0f} GB RAM")
+    if _sys["cpu_count"]:
+        _sys_parts.append(f"{_sys['cpu_count']} CPUs")
+    if _sys["driver"]:
+        _sys_parts.append(f"Driver {_sys['driver']}")
+    if _sys["cuda"]:
+        _sys_parts.append(f"CUDA {_sys['cuda']}")
+    _sys_line = " · ".join(_sys_parts) if _sys_parts else "System-Info nicht verfügbar"
+    _sys_lbl = tk.Label(top, text=f"💻 {_sys_line}",
+                        bg=bg, fg=fg2, font=f_small, anchor="w")
+    _sys_lbl.pack(fill="x", padx=12, pady=(6, 0))
+
+    main = tk.PanedWindow(top, orient="horizontal", bg=bg,
+                          sashwidth=4, sashrelief="flat", bd=0)
+    main.pack(fill="both", expand=True, padx=6, pady=6)
+
+    left = tk.Frame(main, bg=bg, width=250)
+    left.pack_propagate(False)
+    right = tk.Frame(main, bg=bg)
+    main.add(left, minsize=220)
+    main.add(right, minsize=500)
+
+    # PATCH P6-P2g-1: Close-Button unten fix + Canvas-Scroll rechts
+    close_frame = tk.Frame(right, bg=bg)
+    close_frame.pack(side="bottom", fill="x", pady=(2, 8), padx=8)
+
+    def _dashboard_close():
+        try:
+            top.grab_release()
+        except Exception:
+            pass
+        try:
+            top.destroy()
+        except tk.TclError:
+            pass
+
+    close_btn = tk.Button(
+        close_frame, text="Schließen", command=_dashboard_close,
+        bg=bg3, fg=fg, font=f_main, relief="flat", cursor="hand2",
+        padx=18, pady=5,
+        activebackground=getattr(theme, "BG_HOVER", bg3) if theme else bg3,
+        activeforeground=getattr(theme, "TEXT_ACCENT", fg) if theme else fg,
+    )
+    close_btn.pack(side="right")
+    top.protocol("WM_DELETE_WINDOW", _dashboard_close)
+
+    scroll_outer = tk.Frame(right, bg=bg)
+    scroll_outer.pack(side="top", fill="both", expand=True, padx=2, pady=2)
+    _vscroll = tk.Scrollbar(scroll_outer, orient="vertical", width=12)
+    _vscroll.pack(side="right", fill="y")
+    _canvas = tk.Canvas(scroll_outer, bg=bg, highlightthickness=0, bd=0,
+                       yscrollcommand=_vscroll.set)
+    _canvas.pack(side="left", fill="both", expand=True)
+    _vscroll.config(command=_canvas.yview)
+    inner = tk.Frame(_canvas, bg=bg)
+    _inner_id = _canvas.create_window((0, 0), window=inner, anchor="nw")
+    inner.bind("<Configure>",
+              lambda e: _canvas.configure(scrollregion=_canvas.bbox("all")))
+    _canvas.bind("<Configure>",
+                lambda e: _canvas.itemconfig(_inner_id, width=e.width))
+
+    def _on_mousewheel(event):
+        d = 0
+        if getattr(event, "num", None) == 4:
+            d = -1
+        elif getattr(event, "num", None) == 5:
+            d = 1
+        elif getattr(event, "delta", 0):
+            d = -1 * (event.delta // 120) if event.delta > 0 else 1
+        if d:
+            _canvas.yview_scroll(d, "units")
+
+    def _bind_w(_e):
+        _canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        _canvas.bind_all("<Button-4>", _on_mousewheel)
+        _canvas.bind_all("<Button-5>", _on_mousewheel)
+
+    def _unbind_w(_e):
+        _canvas.unbind_all("<MouseWheel>")
+        _canvas.unbind_all("<Button-4>")
+        _canvas.unbind_all("<Button-5>")
+
+    scroll_outer.bind("<Enter>", _bind_w)
+    scroll_outer.bind("<Leave>", _unbind_w)
+    # === END PATCH P6-P2g-1-setup ===
+
+
+    # ----- Linke Spalte: Suche + Filter + Liste
+    tk.Label(left, text="Modelle", bg=bg, fg=accent, font=f_bold).pack(
+        anchor="w", padx=6, pady=(4, 2))
+    search_var = tk.StringVar()
+    tk.Entry(left, textvariable=search_var, bg=bg3, fg=fg, font=f_small,
+             insertbackground=fg, relief="flat").pack(
+        fill="x", padx=6, pady=(0, 4))
+    filter_var = tk.StringVar(value="Alle")
+    filter_cb = ttk.Combobox(left, textvariable=filter_var, state="readonly",
+                             values=("Alle", "Summary-tauglich", "Ohne Deprecated"),
+                             font=f_small)
+    filter_cb.pack(fill="x", padx=6, pady=(0, 6))
+
+    list_frame = tk.Frame(left, bg=bg)
+    list_frame.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+    scroll = tk.Scrollbar(list_frame, orient="vertical")
+    listbox = tk.Listbox(list_frame, bg=bg3, fg=fg, font=f_small,
+                        selectbackground=accent, selectforeground=bg,
+                        relief="flat", bd=0, activestyle="none",
+                        highlightthickness=0, yscrollcommand=scroll.set)
+    scroll.config(command=listbox.yview)
+    scroll.pack(side="right", fill="y")
+    listbox.pack(side="left", fill="both", expand=True)
+
+    # ----- Rechte Spalte: Header + Details + VRAM + Test
+    header_lbl = tk.Label(inner, text="(kein Modell gewählt)", bg=bg, fg=fg,
+                          font=f_head, anchor="w")
+    header_lbl.pack(fill="x", padx=8, pady=(4, 2))
+    badge_lbl = tk.Label(inner, text="", bg=bg, fg=fg2, font=f_small,
+                         anchor="w")
+    badge_lbl.pack(fill="x", padx=8, pady=(0, 6))
+
+    details_lf = tk.LabelFrame(inner, text=" Details ", bg=bg, fg=accent,
+                               font=f_bold, bd=0, padx=8, pady=6)
+    details_lf.pack(fill="x", padx=6, pady=(0, 6))
+    details_body = tk.Frame(details_lf, bg=bg)
+    details_body.pack(fill="x")
+
+    vram_lf = tk.LabelFrame(inner, text=" VRAM ", bg=bg, fg=accent,
+                            font=f_bold, bd=0, padx=8, pady=6)
+    vram_lf.pack(fill="x", padx=6, pady=(0, 6))
+    vram_body = tk.Frame(vram_lf, bg=bg)
+    vram_body.pack(fill="x")
+
+    # PATCH P6-P2d-2: geladene Modelle (aus /api/ps)
+    ps_lf = tk.LabelFrame(inner, text=" Aktuell geladen ", bg=bg, fg=accent,
+                          font=f_bold, bd=0, padx=8, pady=6)
+    ps_lf.pack(fill="x", padx=6, pady=(0, 6))
+    ps_body = tk.Frame(ps_lf, bg=bg)
+    ps_body.pack(fill="x")
+
+    test_lf = tk.LabelFrame(inner, text=" Mini-Test ", bg=bg, fg=accent,
+                            font=f_bold, bd=0, padx=8, pady=6)
+    test_lf.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+
+    test_btns = tk.Frame(test_lf, bg=bg)
+    test_btns.pack(fill="x", pady=(0, 4))
+    btn_test = tk.Button(test_btns, text="▶ Dieses testen",
+                         bg=bg3, fg=fg, font=f_main, relief="flat",
+                         cursor="hand2", padx=10, pady=3)
+    btn_test.pack(side="left")
+    btn_all = tk.Button(test_btns, text="▶▶ Alle testen",
+                        bg=bg3, fg=fg, font=f_small, relief="flat",
+                        cursor="hand2", padx=8, pady=3)
+    btn_all.pack(side="left", padx=(6, 0))
+    # PATCH P6-P2p-2b: Fortschritts-Frame (anfangs unsichtbar)
+    test_all_progress_frame = tk.Frame(test_lf, bg=bg)
+    progress_bar = ttk.Progressbar(
+        test_all_progress_frame, mode="determinate",
+        maximum=100, value=0,
+    )
+    progress_bar.pack(fill="x", pady=(2, 2))
+    counter_lbl = tk.Label(test_all_progress_frame, text="", bg=bg, fg=fg,
+                          font=f_small, anchor="w")
+    counter_lbl.pack(fill="x")
+    current_lbl = tk.Label(test_all_progress_frame, text="", bg=bg, fg=accent,
+                          font=f_small, anchor="w")
+    current_lbl.pack(fill="x")
+    eta_lbl = tk.Label(test_all_progress_frame, text="", bg=bg, fg=fg2,
+                      font=f_small, anchor="w")
+    eta_lbl.pack(fill="x")
+    # PATCH P6-P2f-3: Vergleich öffnen
+    btn_compare = tk.Button(test_btns, text="📊 Vergleich",
+                            bg=bg3, fg=fg, font=f_small, relief="flat",
+                            cursor="hand2", padx=8, pady=3)
+    btn_compare.pack(side="left", padx=(6, 0))
+    # PATCH P6-P2p-1c: Empfehlungen-Button
+    btn_recs = tk.Button(test_btns, text="💡 Empfehlungen",
+                         bg=bg3, fg=fg, font=f_small, relief="flat",
+                         cursor="hand2", padx=8, pady=3)
+    btn_recs.pack(side="left", padx=(6, 0))
+    btn_recs.config(command=lambda: _show_recommendations_dialog(top))
+    # PATCH P6-P2q-2d: Eintragen-Button
+    btn_register = tk.Button(test_btns, text="➕ Eintragen",
+                             bg=bg3, fg=fg, font=f_small, relief="flat",
+                             cursor="hand2", padx=8, pady=3)
+    btn_register.pack(side="left", padx=(6, 0))
+    def _on_register_save():
+        try:
+            _render_details(current_model["name"])
+        except Exception:
+            pass
+        try:
+            _refresh_list()
+        except Exception:
+            pass
+    btn_register.config(
+        command=lambda: _show_model_register_dialog(
+            top, current_model["name"], _host,
+            on_save=_on_register_save,
+        )
+    )
+
+    test_progress = tk.Label(test_lf, text="", bg=bg, fg=fg, font=f_small,
+                            anchor="w")
+    test_progress.pack(fill="x", pady=(2, 4))
+
+    # PATCH P6-P2c-2: Interpretations-Block
+    interpret_frame = tk.Frame(test_lf, bg=bg3, bd=0,
+                              highlightthickness=0)
+    interpret_frame.pack(fill="x", pady=(0, 4))
+    interpret_text = tk.Text(interpret_frame, height=9, bg=bg3, fg=fg,
+                             font=("Consolas", 9), relief="flat", bd=0,
+                             wrap="word", state="disabled", padx=6, pady=4)
+    interpret_text.pack(fill="both", expand=True)
+    # PATCH P6-P2c-fix: interpret_text per Closure in den defs referenziert
+
+    out_frame = tk.Frame(test_lf, bg=bg3)
+    out_frame.pack(fill="both", expand=True, pady=(0, 4))
+    out_scroll = tk.Scrollbar(out_frame, orient="vertical")
+    out_scroll.pack(side="right", fill="y")
+    output_text = tk.Text(out_frame, height=6, bg=bg3, fg=fg,
+                          font=("Consolas", 9), relief="flat", bd=0,
+                          wrap="word", state="disabled",
+                          yscrollcommand=out_scroll.set)
+    output_text.pack(side="left", fill="both", expand=True)
+    out_scroll.config(command=output_text.yview)
+
+    validation_lbl = tk.Label(test_lf, text="", bg=bg, fg=fg, font=f_small,
+                             anchor="w")
+    validation_lbl.pack(fill="x")
+
+    # --- Render-Helper ------------------------------------------
+    def _set_output(text: str):
+        output_text.config(state="normal")
+        output_text.delete("1.0", tk.END)
+        output_text.insert("1.0", text or "")
+        output_text.config(state="disabled")
+
+    def _set_validation(v: dict | None):
+        if not v:
+            validation_lbl.config(text="", fg=fg)
+            return
+        if v.get("ok"):
+            validation_lbl.config(
+                text=f"✓ Validierung: {v['found']}/{v['expected']} Zahlen, ok",
+                fg=ok_g)
+        else:
+            miss = v.get("missing", [])
+            miss_str = ", ".join(str(n) for n in miss) if miss else "?"
+            validation_lbl.config(
+                text=f"⚠ Validierung: {v['found']}/{v['expected']} – fehlt: {miss_str}",
+                fg=warn)
+
+    def _render_details(model: str):
+        for w in details_body.winfo_children():
+            w.destroy()
+        for w in vram_body.winfo_children():
+            w.destroy()
+        header_lbl.config(text=model or "(kein Modell gewählt)")
+
+        meta = _get_model_metadata(model) if model else {}
+        # Badge-Zeile
+        _tags = []
+        if meta.get("deprecated"):
+            _tags.append(f"⚠ deprecated → {meta.get('replaced_by', '?')}")
+        if model in _MODEL_TEST_CACHE:
+            _r = _MODEL_TEST_CACHE[model]
+            if _r.get("ok"):
+                _tags.append(f"⚡ {_r.get('tokens_per_sec', 0)} t/s "
+                            f"({_r.get('mode', '?')})")
+            else:
+                _tags.append("✗ Test fehlgeschlagen")
+        badge_lbl.config(text=" · ".join(_tags) if _tags else
+                        ("Nicht im Registry" if not meta else ""))
+
+        if not meta:
+            tk.Label(details_body,
+                    text="Keine Metadaten im Registry. Nur Ollama-Basics verfügbar.",
+                    bg=bg, fg=fg2, font=f_main, anchor="w").pack(fill="x")
+        else:
+            for label, val in (
+                ("Familie", meta.get("family", "?")),
+                ("Parameter", f"{meta.get('params_b', '?')} B"),
+                ("Quant", meta.get("quant", "?")),
+                ("Kontext", f"{int(meta.get('context_length', 0) or 0):,}".replace(",", ".") + " Tokens"),
+                ("Sprachen", ", ".join(meta.get("languages", ())) or "?"),
+                ("Stärken", ", ".join(meta.get("strengths", ())) or "?"),
+            ):
+                row_f = tk.Frame(details_body, bg=bg)
+                row_f.pack(fill="x", pady=1)
+                tk.Label(row_f, text=f"{label}:", bg=bg, fg=fg2,
+                        font=f_small, width=10, anchor="w").pack(side="left")
+                tk.Label(row_f, text=val, bg=bg, fg=fg, font=f_main,
+                        anchor="w").pack(side="left")
+
+        # VRAM
+        vram = _get_vram_status()
+        estimate = float(meta.get("vram_estimate_gb", 0) or 0)
+        if vram is None:
+            tk.Label(vram_body, text="NVML/pynvml nicht verfügbar",
+                    bg=bg, fg=warn, font=f_main, anchor="w").pack(fill="x")
+            return
+        free_gb = vram["free_gb"]
+        total_gb = vram["total_gb"]
+        used_gb = vram["used_gb"]
+
+        rows = [
+            ("Frei jetzt", f"{free_gb:.2f} GB", fg if estimate <= free_gb + 0.5 else fg2),
+            ("Belegt", f"{used_gb:.2f} GB / {total_gb:.2f} GB", fg2),
+            ("Geschätzt", f"{estimate:.2f} GB (inkl. KV-Cache)" if estimate else "—",
+             fg2),
+        ]
+        for label, val, color in rows:
+            row_f = tk.Frame(vram_body, bg=bg)
+            row_f.pack(fill="x", pady=1)
+            tk.Label(row_f, text=f"{label}:", bg=bg, fg=fg2,
+                    font=f_small, width=10, anchor="w").pack(side="left")
+            tk.Label(row_f, text=val, bg=bg, fg=color, font=f_main,
+                    anchor="w").pack(side="left")
+
+        # Balken (Canvas)
+        canvas_h = 18
+        canvas = tk.Canvas(vram_body, height=canvas_h, bg=bg3,
+                          highlightthickness=0, bd=0)
+        canvas.pack(fill="x", pady=(4, 2))
+        def _draw_bar(_evt=None):
+            canvas.delete("all")
+            w = canvas.winfo_width()
+            if w < 20:
+                return
+            if estimate <= 0:
+                return
+            frac = min(1.0, estimate / max(estimate, free_gb + used_gb, 1))
+            fills = min(1.0, free_gb / max(estimate, 1))
+            fill_w = int((w - 2) * fills)
+            need_w = int((w - 2) * 1.0)
+            # Hintergrund = "benötigt" rotlich
+            canvas.create_rectangle(1, 1, need_w + 1, canvas_h - 1,
+                                    fill="#5a2c2c", outline="")
+            # Frei (grün)
+            canvas.create_rectangle(1, 1, fill_w + 1, canvas_h - 1,
+                                    fill=ok_g, outline="")
+        canvas.bind("<Configure>", _draw_bar)
+        canvas.after(50, _draw_bar)
+
+        if estimate > free_gb + 0.5:
+            tk.Label(vram_body,
+                    text=f"⚠ Modell braucht ~{estimate:.1f} GB, "
+                         f"frei {free_gb:.1f} GB → CPU-Offload (langsam)",
+                    bg=bg, fg=warn, font=f_small, anchor="w",
+                    wraplength=520, justify="left").pack(fill="x", pady=(2, 0))
+        else:
+            tk.Label(vram_body,
+                    text=f"✓ Passt ins VRAM (Reserve {free_gb - estimate:.1f} GB)",
+                    bg=bg, fg=ok_g, font=f_small, anchor="w").pack(fill="x", pady=(2, 0))
+
+        # PATCH P6-P2d-2d: Erweiterte Fakten via /api/show
+        _ext_btn = tk.Button(
+            details_body, text="🛈 Erweiterte Fakten laden (Ollama API)",
+            bg=bg3, fg=fg, font=f_small, relief="flat",
+            cursor="hand2", padx=6, pady=2, anchor="w",
+        )
+        _ext_btn.pack(fill="x", pady=(4, 0))
+        _ext_txt = tk.Text(details_body, height=8, bg=bg3, fg=fg,
+                          font=("Consolas", 8), relief="flat", bd=0,
+                          wrap="word", state="disabled", padx=4, pady=2)
+        # zunächst versteckt (nicht gepackt)
+        def _show_ext():
+            if _ext_txt.winfo_ismapped():
+                _ext_txt.pack_forget()
+                return
+            _ext_btn.config(state="disabled", text="⏳ Lade…")
+            def _worker():
+                _data = _fetch_ollama_show(model, _host)
+                def _apply():
+                    _ext_btn.config(state="normal",
+                                   text="🛈 Erweiterte Fakten laden (Ollama API)")
+                    try:
+                        if not _ext_txt.winfo_exists():
+                            return
+                    except tk.TclError:
+                        return
+                    if not _data:
+                        _ext_txt.config(state="normal")
+                        _ext_txt.delete("1.0", tk.END)
+                        _ext_txt.insert("1.0", "Keine Antwort von /api/show")
+                        _ext_txt.config(state="disabled")
+                        _ext_txt.pack(fill="x", pady=(2, 0))
+                        return
+                    _lines = []
+                    _det = _data.get("details") or {}
+                    if _det.get("parameter_size"):
+                        _lines.append(f"Parameter:     {_det['parameter_size']}")
+                    if _det.get("quantization_level"):
+                        _lines.append(f"Quantisierung: {_det['quantization_level']}")
+                    if _det.get("family"):
+                        _lines.append(f"Familie:       {_det['family']}")
+                    if _det.get("families"):
+                        _lines.append(f"Familien:      {', '.join(_det['families'])}")
+                    _caps = _data.get("capabilities") or []
+                    if _caps:
+                        _lines.append(f"Capabilities:  {', '.join(_caps)}")
+                    _mi = _data.get("model_info") or {}
+                    for k, v in sorted(_mi.items()):
+                        if any(k.endswith(s) for s in
+                               (".context_length", ".embedding_length",
+                                ".block_count")):
+                            _short = k.rsplit(".", 1)[-1]
+                            _lines.append(f"{_short:14s} {v}")
+                    _sys = (_data.get("system") or "").strip()
+                    if _sys:
+                        _lines.append(f"\nSystem-Prompt (Anfang):\n  {_sys[:200]}")
+                    _tpl = (_data.get("template") or "").strip()
+                    if _tpl:
+                        _lines.append(f"\nTemplate (Anfang):\n  {_tpl[:200]}")
+                    _ext_txt.config(state="normal")
+                    _ext_txt.delete("1.0", tk.END)
+                    _ext_txt.insert("1.0", "\n".join(_lines) or "(leer)")
+                    _ext_txt.config(state="disabled")
+                    _ext_txt.pack(fill="x", pady=(2, 0))
+                try:
+                    if top.winfo_exists():
+                        top.after(0, _apply)
+                except tk.TclError:
+                    pass
+            threading.Thread(target=_worker, daemon=True,
+                            name=f"DashShow-{model}").start()
+        _ext_btn.config(command=_show_ext)
+
+    def _render_ps(ps_list):
+        """Rendert die Liste geladener Modelle in ps_body."""
+        for w in ps_body.winfo_children():
+            w.destroy()
+        if ps_list is None:
+            tk.Label(ps_body, text="Ollama antwortet nicht",
+                    bg=bg, fg=warn, font=f_small, anchor="w").pack(fill="x")
+            return
+        if not ps_list:
+            tk.Label(ps_body,
+                    text="Keine Modelle aktiv (alles entladen)",
+                    bg=bg, fg=fg2, font=f_small, anchor="w").pack(fill="x")
+            return
+        _total = 0.0
+        for m in ps_list:
+            _row = tk.Frame(ps_body, bg=bg)
+            _row.pack(fill="x", pady=1)
+            _total += m["vram_gb"]
+            _t = ""
+            if m["expires_in_s"] is not None:
+                _s = int(m["expires_in_s"])
+                if _s <= 0:
+                    _t = "läuft ab…"
+                elif _s >= 3600:
+                    _t = f"⏱ {_s // 3600}h {(_s % 3600) // 60}m"
+                elif _s >= 60:
+                    _t = f"⏱ {_s // 60}m {_s % 60}s"
+                else:
+                    _t = f"⏱ {_s}s"
+            tk.Label(_row, text=m["name"], bg=bg, fg=fg, font=f_small,
+                    anchor="w").pack(side="left")
+            tk.Label(_row,
+                    text=f" · {m['vram_gb']:.1f} GB VRAM {_t}",
+                    bg=bg, fg=fg2, font=f_small, anchor="w").pack(side="left")
+        if len(ps_list) > 1:
+            tk.Label(ps_body,
+                    text=f"Summe: {_total:.1f} GB VRAM belegt",
+                    bg=bg, fg=(warn if _total > 7.0 else fg2),
+                    font=f_small, anchor="w").pack(fill="x", pady=(4, 0))
+
+    def _refresh_ps_async():
+        """Fragt /api/ps im Thread, Updated GUI via .after."""
+        def _worker():
+            result = _fetch_ollama_ps(_host, timeout=1.5)
+            try:
+                if top.winfo_exists():
+                    top.after(0, lambda: _render_ps(result))
+            except tk.TclError:
+                pass
+        threading.Thread(target=_worker, daemon=True,
+                        name="DashPSRefresh").start()
+
+    def _render_test_section(model: str):
+        cached = _MODEL_TEST_CACHE.get(model)
+        if cached:
+            if cached.get("ok"):
+                test_progress.config(text="✓ Test erfolgreich", fg=ok_g)
+                _render_interpretation(cached)
+                _set_output(cached.get("output", ""))
+                _set_validation_v2(cached.get("validation"))
+            else:
+                _render_error_diagnosis(cached)
+                _set_output("")
+                _set_validation(None)
+            btn_test.config(state="normal")
+        elif test_state["running"] and test_state.get("_model") == model:
+            test_progress.config(text="⏳ Test läuft…", fg=fg)
+            _set_output("")
+            _set_validation(None)
+            btn_test.config(state="disabled")
+        else:
+            test_progress.config(text="Noch nicht getestet", fg=fg2)
+            _set_output("")
+            _set_validation(None)
+            btn_test.config(state="normal")
+
+    def _render_interpretation(res: dict):
+        """Füllt ein Text-Widget mit dem ausführlichen Interpretations-Block."""
+        speed_label = res.get("speed_label", "—")
+        mode_label = res.get("mode_label", "—")
+        peak = res.get("peak_vram_gb", 0)
+        baseline = res.get("baseline_vram_gb", 0)
+        delta = res.get("delta_vram_gb", 0)
+        wall = res.get("wall_total_s", 0)
+        load = res.get("load_s")
+        n_tok = res.get("n_tokens", 0)
+        tps = res.get("tokens_per_sec", 0)
+        # Wörter/s grob: 1 Token ≈ 0.75 Wörter
+        wps = tps * 0.75 if tps else 0
+
+        load_str = f"{load:.2f} s" if load is not None else "—"
+        tps_extra = f" (≈ {wps:.0f} Wörter/s)" if tps else ""
+
+        _think_note = ""
+        if res.get("thinking_used"):
+            _think_note = ("\n💭 THINKING-MODELL: nutzt Tokens für interne Überlegung.\n"
+                          "  Für echte Antworten mehr Token-Budget verfügbar.\n")
+        text = (
+            _think_note +
+            f"GESCHWINDIGKEIT\n"
+            f"  {speed_label}{tps_extra}\n\n"
+            f"AUSFÜHRUNG\n"
+            f"  {mode_label}\n\n"
+            f"VRAM-NUTZUNG\n"
+            f"  Vorher:      {baseline:.2f} GB (andere Prozesse)\n"
+            f"  Peak:        {peak:.2f} GB während Test\n"
+            f"  Modell:      +{delta:.2f} GB zusätzlich genutzt\n\n"
+            f"ZEITEN\n"
+            f"  Kaltstart:   {load_str} (Modell laden)\n"
+            f"  Gesamt:      {wall:.2f} s für {n_tok} Tokens\n\n"
+        )
+        # PATCH P6-P2d-3: Zeit-Schätzung für echte Zusammenfassung
+        _short = _estimate_summary_time(load, tps, output_tokens=200, prefill_s=1.0)
+        _long = _estimate_summary_time(load, tps, output_tokens=800, prefill_s=2.0)
+        if _short["seconds"] is not None:
+            text += (
+                f"ZEIT-SCHÄTZUNG für echte Zusammenfassung (auf dieser Hardware)\n"
+                f"  Kurz (~200 Tokens):    ~{_short['seconds']:.0f} s\n"
+                f"  Ausführlich (~800):    ~{_long['seconds']:.0f} s\n"
+                f"  (Kaltstart + Prefill + Generate; reale Werte können\n"
+                f"   durch Prompt-Länge und Systemlast abweichen)\n"
+            )
+        w = interpret_text
+        if w is None or not w.winfo_exists():
+            return
+        w.config(state="normal")
+        w.delete("1.0", tk.END)
+        w.insert("1.0", text)
+        w.config(state="disabled")
+
+    def _render_error_diagnosis(res: dict):
+        err_cat = res.get("error_category", "unknown")
+        err_text = res.get("error_text", "Unbekannt")
+        err_hint = res.get("error_hint", "—")
+        raw_err = res.get("error") or ""
+
+        text = (
+            f"FEHLERKATEGORIE: {err_cat.upper()}\n"
+            f"{err_text}\n\n"
+            f"DIAGNOSE:\n"
+        )
+        # Kategorie-spezifische Diagnose-Bausteine
+        if err_cat == "connection":
+            text += (
+                "  Ollama-Server antwortet nicht auf dem konfigurierten Port.\n"
+                "  Läuft der Server? ps aux | grep ollama\n"
+                "  Port korrekt? Standard: http://127.0.0.1:11434\n"
+            )
+        elif err_cat == "not_found":
+            text += (
+                "  Das Modell ist nicht in 'ollama list' sichtbar.\n"
+                "  Prüfen: ollama list\n"
+                "  Installieren: ollama pull <model>\n"
+            )
+        elif err_cat == "timeout":
+            text += (
+                "  Der Test wurde nach 180 s abgebrochen.\n"
+                "  Mögliche Ursachen:\n"
+                "  • Modell zu groß für VRAM → CPU-Offload\n"
+                "  • Modell lädt noch (sehr große Dateien)\n"
+                "  • Ollama-Server überlastet\n"
+            )
+        elif err_cat == "oom":
+            text += (
+                "  Das VRAM ist erschöpft.\n"
+                "  Andere Prozesse belegen zu viel Speicher.\n"
+                "  Prüfen: nvidia-smi\n"
+            )
+        else:
+            text += f"  {raw_err}\n"
+
+        text += (
+            f"\nLÖSUNG:\n  {err_hint}\n"
+        )
+        w = interpret_text
+        if w is None or not w.winfo_exists():
+            return
+        w.config(state="normal")
+        w.delete("1.0", tk.END)
+        w.insert("1.0", text)
+        w.config(state="disabled")
+
+    def _set_validation_v2(v: dict | None):
+        if not v:
+            validation_lbl.config(text="", fg=fg)
+            return
+        if v.get("ok"):
+            validation_lbl.config(
+                text=("✓ Qualität: 20 von 20 Zahlen gefunden (1–20 vollständig). "
+                      "Modell hat Aufgabe korrekt erfüllt."),
+                fg=ok_g)
+        else:
+            miss = v.get("missing", [])
+            miss_str = ", ".join(str(n) for n in miss) if miss else "?"
+            found = v.get("found", 0)
+            validation_lbl.config(
+                text=(f"⚠ Qualitätsproblem: {found}/20 Zahlen gefunden. "
+                      f"Fehlt: {miss_str}. "
+                      f"Mögliche Ursachen: Halluzination, abgeschnitten oder "
+                      f"Prompt nicht verstanden — Modell für diese Aufgabe prüfen."),
+                fg=warn)
+
+
+    def _select_model(model: str, scroll_to: bool = True):
+        if not model:
+            return
+        current_model["name"] = model
+        _render_details(model)
+        _render_test_section(model)
+        if scroll_to:
+            try:
+                idx = filtered_models.index(model)
+                listbox.selection_clear(0, tk.END)
+                listbox.selection_set(idx)
+                listbox.see(idx)
+            except ValueError:
+                pass
+
+    # --- Liste füllen -------------------------------------------
+    def _refresh_list():
+        nonlocal filtered_models
+        query = (search_var.get() or "").strip().lower()
+        flt = filter_var.get()
+        filtered_models = []
+        for m in all_models:
+            if query and query not in m.lower():
+                continue
+            meta = _get_model_metadata(m)
+            if flt == "Summary-tauglich":
+                strengths = meta.get("strengths", ())
+                if not any(s in strengths for s in
+                           ("korean_summary", "german_summary", "balanced")):
+                    continue
+            if flt == "Ohne Deprecated" and meta.get("deprecated"):
+                continue
+            filtered_models.append(m)
+        listbox.delete(0, tk.END)
+        for m in filtered_models:
+            meta = _get_model_metadata(m)
+            badge = ""
+            if meta.get("deprecated"):
+                badge = " ⚠"
+            elif m in _MODEL_TEST_CACHE and _MODEL_TEST_CACHE[m].get("ok"):
+                badge = f" ⚡{_MODEL_TEST_CACHE[m].get('tokens_per_sec', 0):.0f}"
+            listbox.insert(tk.END, m + badge)
+
+    search_var.trace_add("write", lambda *_: _refresh_list())
+    filter_cb.bind("<<ComboboxSelected>>", lambda _e: _refresh_list())
+
+    def _on_select(_e=None):
+        sel = listbox.curselection()
+        if not sel or test_state["running"]:
+            return
+        idx = sel[0]
+        if 0 <= idx < len(filtered_models):
+            _select_model(filtered_models[idx], scroll_to=False)
+
+    listbox.bind("<<ListboxSelect>>", _on_select)
+
+    # --- Test-Start ---------------------------------------------
+    def _start_test(model: str):
+        if test_state["running"]:
+            return
+        test_state.update({
+            "stage": "init", "vram_now_gb": 0.0, "done": False,
+            "result": None, "running": True, "_model": model,
+        })
+        btn_test.config(state="disabled")
+        btn_all.config(state="disabled")
+        listbox.config(state="disabled")
+        test_progress.config(text="⏳ Starte Test…", fg=fg)
+        _set_output("")
+        _set_validation(None)
+
+        threading.Thread(
+            target=_run_model_mini_test_worker,
+            args=(model, _host, test_state, test_lock),
+            daemon=True, name=f"DashTest-{model}",
+        ).start()
+        top.after(200, _poll_test)
+
+    def _poll_test():
+        try:
+            if not top.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        with test_lock:
+            snapshot = dict(test_state)
+        if snapshot.get("done"):
+            test_state["running"] = False
+            btn_test.config(state="normal")
+            btn_all.config(state="normal")
+            listbox.config(state="normal")
+            tested = snapshot.get("_model", "")
+            _refresh_list()
+            if tested == current_model["name"]:
+                _render_details(tested)
+                _render_test_section(tested)
+            return
+        stage = snapshot.get("stage", "init")
+        _v = snapshot.get("vram_now_gb", 0.0)
+        txt = {"init": "⏳ Modell lädt…",
+               "generate": f"⚡ Generiere… (VRAM {_v:.1f} GB)"}.get(stage, stage)
+        test_progress.config(text=txt, fg=fg)
+        top.after(200, _poll_test)
+
+    def _on_test_click():
+        if not current_model["name"]:
+            return
+        _start_test(current_model["name"])
+
+    def _update_progress_ui():
+        """PATCH P6-P2p-2c: Aktualisiert Fortschritts-Bar + Labels."""
+        if not all_test_state["active"]:
+            try:
+                test_all_progress_frame.pack_forget()
+            except Exception:
+                pass
+            return
+        try:
+            if not test_all_progress_frame.winfo_ismapped():
+                test_all_progress_frame.pack(fill="x", pady=(4, 4),
+                                              before=interpret_frame)
+        except Exception:
+            pass
+        done = all_test_state["done"]
+        total = all_test_state["total"]
+        skipped = all_test_state["skipped"]
+        failed = all_test_state["failed"]
+        current = all_test_state["current"]
+        remaining = total - done
+        try:
+            progress_bar["maximum"] = max(total, 1)
+            progress_bar["value"] = done
+        except Exception:
+            pass
+        try:
+            _sd = all_test_state.get("skipped_details") or {}
+            _skip_str = f"{skipped} \u00fcbersprungen"
+            if _sd:
+                _details = []
+                if _sd.get("unsuitable"):
+                    _details.append(f"{_sd['unsuitable']} ungeeignet")
+                if _sd.get("cache"):
+                    _details.append(f"{_sd['cache']} aus Cache")
+                if _details:
+                    _skip_str = f"{skipped} \u00fcbersprungen ({', '.join(_details)})"
+            counter_lbl.config(
+                text=f"{done}/{total} getestet  \u00b7  "
+                     f"{_skip_str}  \u00b7  "
+                     f"{failed} fehlgeschlagen  \u00b7  "
+                     f"verbleibend: {remaining}"
+            )
+        except Exception:
+            pass
+        if current:
+            try:
+                current_lbl.config(text=f"\u25b6 Aktuell: {current}")
+            except Exception:
+                pass
+        durations = all_test_state["durations"]
+        if durations and remaining > 0:
+            avg = sum(durations) / len(durations)
+            eta_s = avg * remaining + (1.5 if current else 0)
+            if eta_s >= 60:
+                eta_str = f"{int(eta_s // 60)} min {int(eta_s % 60)} s"
+            else:
+                eta_str = f"{int(eta_s)} s"
+            try:
+                eta_lbl.config(
+                    text=f"~{eta_str} verbleibend (\u00d8 {avg:.0f} s/Test)"
+                )
+            except Exception:
+                pass
+
+    def _on_test_all_click():
+        if test_state["running"] or not filtered_models:
+            return
+        # PATCH P6-P2p-2d: Queue bauen (Cache/unsuitable skippen)
+        queue = []
+        skipped_count = 0
+        _unsuitable_skip = 0
+        _cache_skip = 0
+        for m in filtered_models:
+            if m in _MODEL_TEST_CACHE:
+                skipped_count += 1
+                _cache_skip += 1
+                continue
+            if _is_unsuitable_for_summary(m):
+                skipped_count += 1
+                _unsuitable_skip += 1
+                continue
+            queue.append(m)
+        if not queue:
+            test_progress.config(
+                text=f"\u2713 Alle Modelle bereits getestet "
+                     f"({skipped_count} \u00fcbersprungen)",
+                fg=ok_g,
+            )
+            return
+        all_test_state.update({
+            "active": True,
+            "total": len(queue),
+            "done": 0,
+            "skipped": skipped_count,
+            "failed": 0,
+            "current": queue[0],
+            "queue": list(queue[1:]),
+            "started_at": time.time(),
+            "durations": [],
+            "skipped_details": {
+                "unsuitable": _unsuitable_skip,
+                "cache": _cache_skip,
+            },
+        })
+        _update_progress_ui()
+        _start_test(queue[0])
+
+        def _chain():
+            with test_lock:
+                finished = test_state.get("done")
+            if not finished:
+                top.after(300, _chain)
+                return
+            last = test_state.get("_model")
+            result = test_state.get("result") or {}
+            all_test_state["done"] += 1
+            if not result.get("ok"):
+                all_test_state["failed"] += 1
+            wall = result.get("wall_total_s")
+            if wall:
+                all_test_state["durations"].append(wall + 1.5)
+            if last:
+                _unload_model_sync(_host, last, timeout=2.0)
+            if all_test_state["queue"]:
+                nxt = all_test_state["queue"].pop(0)
+                all_test_state["current"] = nxt
+                _update_progress_ui()
+                def _start_next(nm=nxt):
+                    _start_test(nm)
+                    top.after(300, _chain)
+                top.after(1500, _start_next)
+            else:
+                all_test_state["active"] = False
+                all_test_state["current"] = None
+                _update_progress_ui()
+                test_progress.config(
+                    text=f"\u2713 Alle Tests abgeschlossen "
+                         f"({all_test_state['total']} Modelle, "
+                         f"{all_test_state['failed']} fehlgeschlagen)",
+                    fg=ok_g,
+                )
+        top.after(300, _chain)
+
+    btn_test.config(command=_on_test_click)
+    btn_all.config(command=_on_test_all_click)
+    # PATCH P6-P2f-3: Comparison-Window-Command
+    btn_compare.config(command=lambda: _show_comparison_window(
+        top, _host,
+        on_select=lambda m: _select_model(m, scroll_to=True),
+        on_set_default=on_model_choose,
+    ))
+
+    # --- Initialer Zustand --------------------------------------
+    _refresh_list()
+    _refresh_ps_async()  # PATCH P6-P2d-2e: initial geladene Modelle zeigen
+    if current_model["name"]:
+        try:
+            _select_model(current_model["name"], scroll_to=True)
+        except Exception:
+            pass
+    elif filtered_models:
+        _select_model(filtered_models[0], scroll_to=True)
+
+    try:
+        top.grab_set()
+    except Exception:
+        pass
+
+    # PATCH P6-P2o-1: Empfehlungs-Box (wenn aktuelles Modell deutlich langsamer)
+    if on_model_choose and current_model["name"]:
+        try:
+            _meta_rec = _get_model_metadata(current_model["name"])
+            _tps_rec = _meta_rec.get("measured_tps")
+            if not _tps_rec:
+                _c = _MODEL_TEST_CACHE.get(current_model["name"])
+                if _c:
+                    _tps_rec = _c.get("tokens_per_sec")
+            if _tps_rec:
+                _best_rec = _find_faster_alternative(current_model["name"],
+                                                     _tps_rec, min_ratio=1.5)
+                if _best_rec:
+                    _ratio = _best_rec["tps"] / _tps_rec
+                    _rec_box = tk.Frame(top, bg=bg3, bd=0)
+                    _rec_box.pack(fill="x", padx=12, pady=(4, 4), before=main)
+                    _rec_inner = tk.Frame(_rec_box, bg=bg3)
+                    _rec_inner.pack(fill="x", padx=10, pady=8)
+                    tk.Label(_rec_inner, text="\U0001f44b Empfehlung",
+                            bg=bg3, fg=accent,
+                            font=f_bold, anchor="w").pack(fill="x")
+                    tk.Label(_rec_inner,
+                            text=f"Aktuell: {current_model['name']} ({_tps_rec:.1f} t/s)   \u00b7   "
+                                 f"\U0001f4a1 Besser: {_best_rec['model']} "
+                                 f"({_best_rec['tps']:.1f} t/s \u2014 {_ratio:.1f}\u00d7 schneller)",
+                            bg=bg3, fg=fg, font=f_main, anchor="w",
+                            justify="left", wraplength=900).pack(fill="x", pady=(2, 6))
+                    _br = tk.Frame(_rec_inner, bg=bg3)
+                    _br.pack(fill="x")
+                    def _apply_rec(m=_best_rec["model"], b=_rec_box):
+                        try:
+                            on_model_choose(m)
+                        except Exception:
+                            pass
+                        try:
+                            _select_model(m, scroll_to=True)
+                        except Exception:
+                            pass
+                        try:
+                            b.destroy()
+                        except Exception:
+                            pass
+                    def _dismiss_rec(b=_rec_box):
+                        try:
+                            b.destroy()
+                        except Exception:
+                            pass
+                    tk.Button(_br, text=f"\u2713 {_best_rec['model']} als Standard",
+                             command=_apply_rec, bg=accent, fg=bg, font=f_small,
+                             relief="flat", cursor="hand2",
+                             padx=10, pady=3).pack(side="left")
+                    tk.Button(_br, text="Ignorieren", command=_dismiss_rec,
+                             bg=bg, fg=fg2, font=f_small, relief="flat",
+                             cursor="hand2", padx=10, pady=3).pack(side="left", padx=(6, 0))
+        except Exception:
+            pass
+
+    try:
+        _canvas.yview_moveto(0.0)
+    except Exception:
+        pass
+
+    if start_test and current_model["name"]:
+        top.after(150, _on_test_click)
+
+
+# P6-P2b-1b: deprecated wrappers (rückwärtskompatibel)
+def _show_model_details_dialog_deprecated(parent, model_name, host=None):
+    _show_model_dashboard(parent, initial_model=model_name, host=host,
+                          start_test=False)
+
+def _show_model_mini_test_dialog_deprecated(parent, model, host=None, on_close=None):
+    _show_model_dashboard(parent, initial_model=model, host=host,
+                          start_test=True)
+# === END PATCH P6-P2b-1b ===
+
+
+# PATCH P6-P2f-2: comparison-window (sortierbar, exportierbar, auto-empfehlung)
+def _find_best_for_language(lang_code: str, rows: list[dict] | None = None):
+    """Beste Wahl für eine Sprache aus getesteten+validen Modellen."""
+    if rows is None:
+        rows = []
+        for m in _MODEL_TEST_CACHE:
+            r = _MODEL_TEST_CACHE[m]
+            meta = _get_model_metadata(m)
+            rows.append({"model": m, "tested": True,
+                         "tps": r.get("tokens_per_sec"),
+                         "vram": r.get("peak_vram_gb"),
+                         "validation_ok": r.get("validation", {}).get("ok"),
+                         "languages": meta.get("languages", ())})
+    candidates = [
+        r for r in rows
+        if r.get("tested") and r.get("validation_ok")
+        and lang_code in (r.get("languages") or ())
+    ]
+    if not candidates:
+        return None
+    def _score(r):
+        return (r.get("tps") or 0) * 10 - (r.get("vram") or 0) * 2
+    best = max(candidates, key=_score)
+    return {
+        "model": best["model"],
+        "tps": best.get("tps") or 0,
+        "vram": best.get("vram") or 0,
+    }
+
+
+def _show_comparison_window(parent, host: str | None = None, on_select=None,
+                             on_set_default=None):
+    """Vergleichsfenster mit sortierbarer Treeview, Best-Pick-Header, Export."""
+    import tkinter as tk
+    from tkinter import ttk, filedialog, messagebox
+
+    try:
+        _tk_master = _resolve_parent_tk(parent)
+    except RuntimeError as e:
+        logger.warning("[COMPARISON] %s", e)
+        return
+
+    theme = _resolve_dialog_theme(parent)
+    def _c(attr, default):
+        return getattr(theme, attr, default) if theme else default
+    bg = _c("BG_SECONDARY", "#2b2b2b")
+    fg = _c("TEXT_PRIMARY", "#e0e0e0")
+    fg2 = _c("TEXT_SECONDARY", "#a0a0a0")
+    bg3 = _c("BG_TERTIARY", "#3a3a3a")
+    accent = _c("TEXT_ACCENT", "#4fc3f7")
+    ok_g = "#81c784"
+    warn = "#e57373"
+    f_small = ("Segoe UI", 9)
+    f_main = ("Segoe UI", 10)
+    f_head = ("Segoe UI", 13, "bold")
+
+    _host = (host or _DEFAULT_OLLAMA_HOST).rstrip("/")
+
+    _load_test_cache()  # Sicherstellen, dass aktuell
+
+    top = tk.Toplevel(_tk_master)
+    top.title("📊 Modell-Vergleich")
+    top.geometry("1150x700")
+    top.minsize(900, 540)
+    top.configure(bg=bg)
+    try:
+        top.transient(_tk_master)
+    except Exception:
+        pass
+
+    # --- Sammle alle Modelle (Registry + Ollama-List)
+    all_models = set(_MODEL_METADATA.keys()) | set(_MODEL_TEST_CACHE.keys())
+    try:
+        _fetched = _fetch_ollama_model_names(_host, timeout=2.0)
+        if _fetched:
+            all_models.update(_fetched)
+    except Exception:
+        pass
+    all_models = sorted(all_models)
+
+    def _row_data(model: str) -> dict:
+        cached = _MODEL_TEST_CACHE.get(model)
+        meta = _get_model_metadata(model)
+        if not cached:
+            return {
+                "model": model, "tps": None, "vram": None,
+                "mode": "—", "valid": "—", "load": None,
+                "est200": None, "est500": None,
+                "tested": False, "validation_ok": False,
+                "languages": meta.get("languages", ()),
+                "context_length": meta.get("context_length", 0),
+            }
+        tps = cached.get("tokens_per_sec", 0) or 0
+        load_s = cached.get("load_s")
+        e200 = _estimate_summary_time(load_s, tps, output_tokens=200, prefill_s=1.0)
+        e500 = _estimate_summary_time(load_s, tps, output_tokens=500, prefill_s=1.5)
+        v = cached.get("validation", {})
+        mode = cached.get("mode", "?")
+        mode_short = {"gpu": "⚡ GPU", "partial": "🔶 Partial",
+                      "cpu": "🐢 CPU", "unknown": "?"}.get(mode, mode)
+        return {
+            "model": model,
+            "tps": tps,
+            "vram": cached.get("peak_vram_gb", 0),
+            "mode": mode_short,
+            "valid": f"✓ {v.get('found', 0)}/{v.get('expected', 20)}"
+                     if v.get("ok") else
+                     f"⚠ {v.get('found', 0)}/{v.get('expected', 20)}",
+            "load": load_s,
+            "est200": e200.get("seconds"),
+            "est500": e500.get("seconds"),
+            "tested": True,
+            "validation_ok": v.get("ok", False),
+            "languages": meta.get("languages", ()),
+            "context_length": meta.get("context_length", 0),
+        }
+
+    all_rows = [_row_data(m) for m in all_models]
+
+    def _compute_badges(rows):
+        """Rechnet Badges pro Modell (best-per-lang, schnellstes, etc.)."""
+        valid = [
+            r for r in rows
+            if r.get("tested") and r.get("validation_ok")
+            and not _is_unsuitable_for_summary(r["model"])
+        ]
+        def _best_by(pred, key):
+            c = [r for r in valid if pred(r)]
+            if not c:
+                return None
+            return max(c, key=lambda r: (r.get(key) or 0))["model"]
+        best_ko = _best_by(lambda r: "ko" in (r.get("languages") or ()), "tps")
+        best_de = _best_by(lambda r: "de" in (r.get("languages") or ()), "tps")
+        best_en = _best_by(lambda r: "en" in (r.get("languages") or ()), "tps")
+        best_speed = _best_by(lambda r: True, "tps")
+        best_vram = None
+        if valid:
+            best_vram = min(valid, key=lambda r: (r.get("vram") or 999))["model"]
+        out = {}
+        for r in rows:
+            name = r["model"]
+            meta = _get_model_metadata(name)
+            b = []
+            if name == best_ko:
+                b.append("🥇KO")
+            if name == best_de:
+                b.append("🥇DE")
+            if name == best_en:
+                b.append("🥇EN")
+            if name == best_speed:
+                b.append("⚡TOP")
+            if name == best_vram:
+                b.append("💾MIN")
+            ctx = int(meta.get("context_length", 0) or 0)
+            if ctx >= 100000:
+                b.append(f"📏{ctx // 1000}k")
+            if meta.get("thinking"):
+                b.append("💭")
+            if _is_unsuitable_for_summary(name):
+                b.append("❌")
+            if meta.get("deprecated"):
+                b.append("⚠")
+            out[name] = " ".join(b)
+        return out
+
+    # --- Best Picks berechnen
+    picks = [
+        ("🏆 Beste Wahl gesamt", _find_best_for_language("de", all_rows)
+                                 or _find_best_for_language("en", all_rows)
+                                 or _find_best_for_language("ko", all_rows)),
+        ("🇰🇷 Koreanisch", _find_best_for_language("ko", all_rows)),
+        ("🇩🇪 Deutsch", _find_best_for_language("de", all_rows)),
+        ("🇬🇧 Englisch", _find_best_for_language("en", all_rows)),
+    ]
+    best_model_global = picks[0][1]["model"] if picks[0][1] else None
+
+    # --- Header: Titel + Best Picks
+    header = tk.Frame(top, bg=bg)
+    header.pack(fill="x", padx=12, pady=(10, 4))
+    tk.Label(header, text="📊 Modell-Vergleich", bg=bg, fg=accent,
+             font=f_head, anchor="w").pack(side="left")
+
+    picks_frame = tk.Frame(top, bg=bg)
+    picks_frame.pack(fill="x", padx=12, pady=(0, 8))
+    for label, pick in picks:
+        row = tk.Frame(picks_frame, bg=bg)
+        row.pack(fill="x", pady=1)
+        tk.Label(row, text=f"{label}:", bg=bg, fg=fg2,
+                font=f_small, width=22, anchor="w").pack(side="left")
+        if pick:
+            tk.Label(row,
+                    text=f"{pick['model']}  ·  {pick['tps']:.1f} t/s · "
+                         f"{pick['vram']:.1f} GB",
+                    bg=bg, fg=ok_g, font=f_small, anchor="w").pack(side="left")
+        else:
+            tk.Label(row, text="— (noch keine Tests)",
+                    bg=bg, fg=fg2, font=f_small, anchor="w").pack(side="left")
+
+    # --- Filter + Export + Test-All
+    tools = tk.Frame(top, bg=bg)
+    tools.pack(fill="x", padx=12, pady=(0, 4))
+    tk.Label(tools, text="Filter:", bg=bg, fg=fg,
+             font=f_small).pack(side="left")
+    filter_var = tk.StringVar(value="Alle")
+    _filter_values = (
+        "Alle", "Nur getestete", "Nur valide",
+        "🇰🇷 Koreanisch", "🇩🇪 Deutsch", "🇬🇧 Englisch",
+        "⚡ Schnellste", "📏 Langes Video", "💾 Wenig VRAM",
+    )
+    filter_cb = ttk.Combobox(tools, textvariable=filter_var,
+                             values=_filter_values,
+                             state="readonly", width=20, font=f_small)
+    filter_cb.pack(side="left", padx=(4, 12))
+
+    # PATCH P6-P2l-1: Preset-Chips
+    def _apply_chip(chip):
+        filter_var.set(chip)
+        _k = {"key": "tps", "reverse": True}
+        if chip == "📏 Langes Video":
+            _k = {"key": "context_length", "reverse": True}
+        elif chip == "💾 Wenig VRAM":
+            _k = {"key": "vram", "reverse": False}
+        sort_state.clear()
+        sort_state.update(_k)
+        _update_header_labels()
+        _refresh()
+        for _n, _b in _chip_buttons:
+            try:
+                _b.config(bg=(accent if _n == chip else bg3),
+                          fg=(bg if _n == chip else fg))
+            except tk.TclError:
+                pass
+
+    chips_frame = tk.Frame(tools, bg=bg)
+    chips_frame.pack(side="left", padx=(4, 8))
+    _chip_buttons = []
+    for _label in ("🇰🇷 Koreanisch", "🇩🇪 Deutsch", "🇬🇧 Englisch",
+                   "⚡ Schnellste", "📏 Langes Video", "💾 Wenig VRAM"):
+        _b = tk.Button(
+            chips_frame, text=_label,
+            command=lambda ch=_label: _apply_chip(ch),
+            bg=bg3, fg=fg, font=("Segoe UI", 8), relief="flat",
+            cursor="hand2", padx=6, pady=2, bd=0,
+        )
+        _b.pack(side="left", padx=1)
+        _chip_buttons.append((_label, _b))
+    # PATCH P6-P2n-1b: Suchfeld (bei 30+ Modellen hilfreich)
+    tk.Label(tools, text="Suche:", bg=bg, fg=fg,
+             font=f_small).pack(side="left", padx=(8, 2))
+    search_var = tk.StringVar()
+    _search_entry = tk.Entry(
+        tools, textvariable=search_var, bg=bg3, fg=fg,
+        insertbackground=fg, font=f_small, relief="flat", width=18,
+    )
+    _search_entry.pack(side="left", padx=(0, 8))
+    tk.Label(tools, text="(Klick auf Spaltenkopf = sortieren · Doppelklick = auswählen)",
+             bg=bg, fg=fg2, font=("Segoe UI", 8)).pack(side="left")
+
+    def _export_json():
+        path = filedialog.asksaveasfilename(
+            parent=top, defaultextension=".json",
+            filetypes=[("JSON", "*.json"), ("Alle", "*.*")],
+            initialfile="model_comparison.json",
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"version": 1, "exported": time.time(),
+                          "models": _MODEL_TEST_CACHE},
+                          f, ensure_ascii=False, indent=2, default=str)
+            messagebox.showinfo("Export OK", f"Gespeichert:\\n{path}", parent=top)
+        except Exception as e:
+            messagebox.showerror("Fehler", str(e), parent=top)
+
+    def _export_csv():
+        path = filedialog.asksaveasfilename(
+            parent=top, defaultextension=".csv",
+            filetypes=[("CSV", "*.csv"), ("Alle", "*.*")],
+            initialfile="model_comparison.csv",
+        )
+        if not path:
+            return
+        import csv
+        try:
+            with open(path, "w", newline="", encoding="utf-8") as f:
+                w = csv.writer(f)
+                w.writerow(["Modell", "t/s", "VRAM Peak (GB)", "Modus",
+                           "Validierung", "Load (s)",
+                           "Est 200tok (s)", "Est 500tok (s)"])
+                for r in all_rows:
+                    if not r["tested"]:
+                        continue
+                    w.writerow([r["model"], r["tps"], r["vram"], r["mode"],
+                               r["valid"], r["load"],
+                               r["est200"], r["est500"]])
+            messagebox.showinfo("Export OK", f"Gespeichert:\\n{path}", parent=top)
+        except Exception as e:
+            messagebox.showerror("Fehler", str(e), parent=top)
+
+    # P6-P2n-1a: Export-Buttons nach unten verschoben (statt in tools)
+
+    def _clear_cache():
+        if not messagebox.askyesno(
+            "Cache leeren",
+            f"Alle {len(_MODEL_TEST_CACHE)} Test-Ergebnisse löschen?",
+            parent=top,
+        ):
+            return
+        _MODEL_TEST_CACHE.clear()
+        _save_test_cache()
+        _refresh()
+
+    # --- Treeview
+    tree_frame = tk.Frame(top, bg=bg)
+    tree_frame.pack(fill="both", expand=True, padx=12, pady=4)
+
+    # PATCH P6-P2l-2: badges-Spalte, load+est200 entfernt
+    cols = ("model", "badges", "tps", "vram", "mode", "valid", "est500")
+    tree = ttk.Treeview(tree_frame, columns=cols, show="headings",
+                       selectmode="browse")
+    headers = [
+        ("model", "Modell", 270, "w"),
+        ("badges", "Tags", 180, "w"),
+        ("tps", "t/s", 55, "e"),
+        ("vram", "VRAM", 75, "e"),
+        ("mode", "Modus", 85, "center"),
+        ("valid", "Valid", 75, "center"),
+        ("est500", "~500 tok", 80, "e"),
+    ]
+    for col, text, width, anchor in headers:
+        tree.heading(col, text=text)
+        tree.column(col, width=width, anchor=anchor)
+
+    tree.tag_configure("best", background="#1a3a1a", foreground="#b8f5b8")
+    tree.tag_configure("good", background="#1a2a3a")
+    tree.tag_configure("problem", background="#3a1a1a")
+    tree.tag_configure("untested", foreground="#808080")
+
+    scroll = tk.Scrollbar(tree_frame, orient="vertical", command=tree.yview)
+    tree.configure(yscrollcommand=scroll.set)
+    scroll.pack(side="right", fill="y")
+    tree.pack(side="left", fill="both", expand=True)
+
+    # --- Sort-State
+    sort_state = {"key": "tps", "reverse": True}
+
+    def _update_header_labels():
+        for col, text, _w, _a in headers:
+            arrow = ""
+            if col == sort_state["key"]:
+                arrow = " ▼" if sort_state["reverse"] else " ▲"
+            tree.heading(col, text=text + arrow)
+
+    def _sort_by(key):
+        if sort_state["key"] == key:
+            sort_state["reverse"] = not sort_state["reverse"]
+        else:
+            sort_state["key"] = key
+            sort_state["reverse"] = key in ("tps", "valid", "est200", "est500")
+        _update_header_labels()
+        _refresh()
+
+    for col in cols:
+        tree.heading(col, command=lambda c=col: _sort_by(c))
+
+    def _refresh():
+        _sel = tree.selection()
+        _sel_model = tree.item(_sel[0], "values")[0] if _sel else None
+
+        for item in tree.get_children():
+            tree.delete(item)
+
+        rows = list(all_rows)
+        # PATCH P6-P2n-1c: Such-Filter
+        _q = (search_var.get() or "").strip().lower()
+        if _q:
+            rows = [r for r in rows if _q in r["model"].lower()]
+        flt = filter_var.get()
+        if flt == "Nur getestete":
+            rows = [r for r in rows if r["tested"]]
+        elif flt == "Nur valide":
+            rows = [r for r in rows if r["tested"] and r["validation_ok"]]
+        elif flt == "🇰🇷 Koreanisch":
+            rows = [r for r in rows if r["tested"] and r["validation_ok"]
+                    and "ko" in (r.get("languages") or ())
+                    and not _is_unsuitable_for_summary(r["model"])]
+        elif flt == "🇩🇪 Deutsch":
+            rows = [r for r in rows if r["tested"] and r["validation_ok"]
+                    and "de" in (r.get("languages") or ())
+                    and not _is_unsuitable_for_summary(r["model"])]
+        elif flt == "🇬🇧 Englisch":
+            rows = [r for r in rows if r["tested"] and r["validation_ok"]
+                    and "en" in (r.get("languages") or ())
+                    and not _is_unsuitable_for_summary(r["model"])]
+        elif flt == "⚡ Schnellste":
+            rows = [r for r in rows if r["tested"] and r["validation_ok"]
+                    and not _is_unsuitable_for_summary(r["model"])]
+        elif flt == "📏 Langes Video":
+            rows = [r for r in rows if r["tested"] and r["validation_ok"]
+                    and int(r.get("context_length") or 0) >= 100000
+                    and not _is_unsuitable_for_summary(r["model"])]
+        elif flt == "💾 Wenig VRAM":
+            rows = [r for r in rows if r["tested"] and r["validation_ok"]
+                    and not _is_unsuitable_for_summary(r["model"])]
+
+        key = sort_state["key"]
+        rev = sort_state["reverse"]
+        def _key(r):
+            v = r.get(key)
+            if v is None:
+                return float("-inf") if rev else float("inf")
+            return v
+        rows.sort(key=_key, reverse=rev)
+        badges_map = _compute_badges(all_rows)  # PATCH P6-P2l-2
+
+        for r in rows:
+            if r["model"] == best_model_global:
+                tag = "best"
+            elif not r["tested"]:
+                tag = "untested"
+            elif not r["validation_ok"]:
+                tag = "problem"
+            elif "CPU" in r["mode"] or "Partial" in r["mode"]:
+                tag = "problem"
+            else:
+                tag = "good"
+
+            tps_s = f"{r['tps']:.1f}" if r["tps"] is not None else "—"
+            vram_s = f"{r['vram']:.2f} GB" if r["vram"] is not None else "—"
+            load_s = f"{r['load']:.2f}s" if r["load"] is not None else "—"
+            e200_s = f"~{r['est200']:.0f}s" if r["est200"] else "—"
+            e500_s = f"~{r['est500']:.0f}s" if r["est500"] else "—"
+
+            tree.insert("", "end", values=(
+                r["model"], badges_map.get(r["model"], ""),
+                tps_s, vram_s, r["mode"], r["valid"], e500_s,
+            ), tags=(tag,))
+
+        if _sel_model:
+            for item in tree.get_children():
+                if tree.item(item, "values")[0] == _sel_model:
+                    tree.selection_set(item)
+                    tree.see(item)
+                    break
+
+    def _on_double_click(_e):
+        sel = tree.selection()
+        if not sel:
+            return
+        model = tree.item(sel[0], "values")[0]
+        if on_select:
+            try:
+                on_select(model)
+            except Exception:
+                pass
+        try:
+            top.destroy()
+        except tk.TclError:
+            pass
+
+    def _close():
+        try:
+            top.grab_release()
+        except Exception:
+            pass
+        try:
+            top.destroy()
+        except tk.TclError:
+            pass
+
+    # PATCH P6-P2l-3: Warum-Panel (aktualisiert bei Zeilenauswahl)
+    warum_frame = tk.Frame(top, bg=bg3, bd=0)
+    warum_frame.pack(fill="x", padx=12, pady=(2, 2))
+    warum_inner = tk.Frame(warum_frame, bg=bg3)
+    warum_inner.pack(fill="x", padx=10, pady=6)
+    warum_title = tk.Label(warum_inner, text="W\u00e4hle eine Zeile f\u00fcr Details",
+                           bg=bg3, fg=fg2, font=f_small, anchor="w")
+    warum_title.pack(fill="x")
+    warum_body = tk.Frame(warum_inner, bg=bg3)
+    warum_body.pack(fill="x")
+
+    def _render_warum(model):
+        for w in warum_body.winfo_children():
+            w.destroy()
+        if not model:
+            warum_title.config(text="W\u00e4hle eine Zeile f\u00fcr Details", fg=fg2)
+            return
+        meta = _get_model_metadata(model)
+        cached = _MODEL_TEST_CACHE.get(model)
+        tps = vram = valid = None
+        if cached:
+            tps = cached.get("tokens_per_sec")
+            vram = cached.get("peak_vram_gb")
+            valid = cached.get("validation", {}).get("ok")
+        if tps is None:
+            tps = meta.get("measured_tps")
+        if vram is None:
+            vram = meta.get("measured_vram_gb") or meta.get("vram_estimate_gb")
+        warum_title.config(text=f"Warum {model}?", fg=accent)
+        lines = []
+        if tps:
+            lines.append(("\u2705", f"{tps:.1f} t/s"))
+        if vram:
+            lines.append(("\u2705", f"{vram:.2f} GB VRAM"))
+        if valid is True:
+            lines.append(("\u2705", "20/20 validiert"))
+        elif valid is False:
+            lines.append(("\u26a0", "Validierung fehlgeschlagen"))
+        langs = meta.get("languages", ())
+        if langs:
+            lines.append(("\u2705", f"Sprachen: {', '.join(langs).upper()}"))
+        ctx = int(meta.get("context_length", 0) or 0)
+        if ctx >= 100000:
+            lines.append(("\U0001f4cf", f"{ctx // 1000}k Kontext (lange Videos)"))
+        if meta.get("thinking"):
+            lines.append(("\U0001f4ad", "Thinking-Modell (Zeit \u00d7 2)"))
+        if _is_unsuitable_for_summary(model):
+            lines.append(("\u274c", meta.get("unsuitable_reason", "ungeeignet")))
+        if meta.get("deprecated"):
+            lines.append(("\u26a0", f"Deprecated \u2192 {meta.get('replaced_by','?')}"))
+        for icon, txt in lines:
+            row = tk.Frame(warum_body, bg=bg3)
+            row.pack(fill="x")
+            tk.Label(row, text=f"{icon} {txt}", bg=bg3, fg=fg,
+                    font=f_small, anchor="w").pack(side="left")
+        if on_set_default and not _is_unsuitable_for_summary(model):
+            def _set_def(m=model):
+                try:
+                    on_set_default(m)
+                except Exception:
+                    pass
+                try:
+                    top.destroy()
+                except tk.TclError:
+                    pass
+            tk.Button(warum_body, text="\u2705 Als Standard setzen",
+                     command=_set_def, bg=bg, fg=fg,
+                     font=f_small, relief="flat", cursor="hand2",
+                     padx=8, pady=2).pack(side="right", padx=4)
+
+    def _on_tree_select(_e=None):
+        sel = tree.selection()
+        if not sel:
+            _render_warum(None)
+            return
+        try:
+            _render_warum(tree.item(sel[0], "values")[0])
+        except Exception:
+            pass
+
+    tree.bind("<<TreeviewSelect>>", _on_tree_select)
+    # === END PATCH P6-P2l-3 ===
+
+    # --- Bottom-Bar: Aktionen links, Schließen rechts
+    bottom = tk.Frame(top, bg=bg)
+    bottom.pack(fill="x", padx=12, pady=(6, 10))
+
+    # PATCH P6-P2n-1e: Aktions-Buttons links (sichtbar ohne Fenstervergrößerung)
+    tk.Button(bottom, text="📥 CSV exportieren",
+              command=_export_csv,
+              bg=bg3, fg=fg, font=f_small, relief="flat",
+              cursor="hand2", padx=10, pady=4, bd=0,
+              ).pack(side="left", padx=(0, 4))
+    tk.Button(bottom, text="📥 JSON exportieren",
+              command=_export_json,
+              bg=bg3, fg=fg, font=f_small, relief="flat",
+              cursor="hand2", padx=10, pady=4, bd=0,
+              ).pack(side="left", padx=(0, 4))
+    tk.Button(bottom, text="🗑 Cache leeren",
+              command=lambda: _clear_cache(),
+              bg=bg3, fg=fg2, font=f_small, relief="flat",
+              cursor="hand2", padx=10, pady=4, bd=0,
+              ).pack(side="left", padx=(0, 4))
+
+    # Rechts: Schließen
+    tk.Button(bottom, text="Schließen", command=_close,
+              bg=bg3, fg=fg, font=f_main, relief="flat", cursor="hand2",
+              padx=18, pady=5).pack(side="right")
+
+    tree.bind("<Double-1>", _on_double_click)
+    def _on_filter_change(_e=None):
+        _refresh()
+        for _n, _b in _chip_buttons:
+            try:
+                _b.config(bg=bg3, fg=fg)
+            except tk.TclError:
+                pass
+    filter_cb.bind("<<ComboboxSelected>>", _on_filter_change)
+    top.protocol("WM_DELETE_WINDOW", _close)
+
+    _update_header_labels()
+    _refresh()
+
+    # PATCH P6-P2n-1d: Search-Trace
+    search_var.trace_add("write", lambda *_: _refresh())
+
+    try:
+        top.grab_set()
+    except Exception:
+        pass
+# === END PATCH P6-P2f-2 ===
 
 
 class OllamaSummarizer:
@@ -68924,6 +73844,39 @@ class OllamaSummarizer:
         if not target:
             return 4096
 
+        # PATCH P6-P2t-1: Registry-first (dynamisch aus _MODEL_METADATA)
+        try:
+            _reg_meta = _get_model_metadata(target)
+            _reg_ctx = int(_reg_meta.get("context_length", 0) or 0)
+            if _reg_ctx > 0:
+                # PATCH P6-P2u-1: VRAM-Cap (verhindert CPU-Only bei großen Kontexten)
+                try:
+                    _vram = _get_vram_status()
+                    if _vram:
+                        _model_gb = float(
+                            _reg_meta.get("vram_estimate_gb")
+                            or _reg_meta.get("measured_vram_gb")
+                            or 5.0
+                        )
+                        _free_gb = float(_vram.get("free_gb", 0) or 0)
+                        _kv_budget_gb = max(0.5, _free_gb - _model_gb - 0.3)
+                        # Faustregel: ~10k Tokens pro GB KV bei 8B-Modellen
+                        _vram_cap = int(_kv_budget_gb * 10000)
+                        _ctx_eff = min(_reg_ctx, _vram_cap)
+                        self._log_debug(
+                            f"Kontextlimit '{target}': registry={_reg_ctx}, "
+                            f"vram_cap={_vram_cap}, eff={_ctx_eff}",
+                        )
+                        return _ctx_eff
+                except Exception:
+                    pass
+                self._log_debug(
+                    f"Kontextlimit für '{target}' aus Registry: {_reg_ctx}",
+                )
+                return _reg_ctx
+        except Exception:
+            pass
+
         _KNOWN_LIMITS: dict[str, int] = {
             "llama3.1:8b": 131072,
             "llama3.1:70b": 131072,
@@ -69859,6 +74812,59 @@ class OllamaSummarizer:
         if not self.available:
             raise self.ServerUnreachableError("Ollama nicht verfügbar")
 
+        # P11-P0b: Counter (jeder synchrone LLM-Call)
+        try:
+            _run_counter_inc("llm.sync.calls")
+        except Exception:
+            pass
+
+        # PATCH SUMMARY-MIN-CONTENT: Bei zu wenig Inhalt ist jede
+        # LLM-Zusammenfassung eine Halluzination. Lieber ehrlich sagen,
+        # dass nichts zusammenzufassen ist. Schwelle per Env steuerbar
+        # (DW_SUMMARY_MIN_WORDS), Default 40 Woerter.
+        try:
+            import os as _os_min
+            _min_words = int(_os_min.environ.get("DW_SUMMARY_MIN_WORDS", "40"))
+        except (ImportError, TypeError, ValueError):
+            _min_words = 40
+        if _min_words > 0 and text is not None:
+            # PATCH SUMMARY-GUARD-STRIP-TS: [00:00.000 -> 00:05.810]-Praefixe
+            # entfernen, sonst zaehlen sie als Woerter und der Guard greift
+            # bei kurzen Transkripten nicht.
+            try:
+                import re as _re_min
+                # PATCH SUMMARY-GUARD-STRIP-TS-FIX: vorher stand \u2192
+                # in einem Raw-String — das wurde als Literal gesucht,
+                # nicht als Pfeil-Zeichen. Deshalb griff der Guard nie.
+                _text_no_ts = _re_min.sub(
+                    r"\[\d+:\d+\.\d+[^\]]*\]",
+                    "",
+                    str(text),
+                )
+                # PATCH SUMMARY-GUARD-STRIP-META: Der Titel-Kontext-Block
+                # aus TITLE-AS-CONTEXT zaehlte bisher als Inhalt. Bei 34
+                # Wort-Transkript + 17 Wort-Meta = 51 → Guard griff nicht.
+                _text_no_ts = _re_min.sub(
+                    r"\[TITEL.*?ENDE TITEL[^\]]*\]",
+                    "",
+                    _text_no_ts,
+                    flags=_re_min.DOTALL,
+                )
+            except Exception:
+                _text_no_ts = str(text)
+            _word_count = len(_text_no_ts.split())
+            if _word_count < _min_words:
+                self._log_debug(
+                    "ollama",
+                    f"summarize_sync: Text zu kurz ({_word_count} < {_min_words} Woerter) "
+                    f"- keine Zusammenfassung",
+                )
+                return (
+                    f"⚠️ Zu wenig Transkript-Inhalt für eine aussagekräftige "
+                    f"Zusammenfassung ({_word_count} Wörter). "
+                    f"Mindestens {_min_words} Wörter erforderlich."
+                )
+
         cache_key = None
         if use_cache and not force_refresh:
             cache_key = self._get_cache_key(prompt, text, temperature)
@@ -69893,6 +74899,28 @@ class OllamaSummarizer:
             options=options,
             output_format=output_format,
         )
+        # PATCH SUMMARY-TRIM-SELF-DENIAL: Manche LLMs antworten zuerst
+        # korrekt mit "Keine ausreichende Information..." und schreiben
+        # danach trotzdem eine erfundene Zusammenfassung. Trim auf die
+        # erste Zeile.
+        if isinstance(result, str) and result:
+            _trimmed = result.lstrip()
+            _low = _trimmed[:200].lower()
+            for _marker in (
+                "keine ausreichende information",
+                "keine ausreichenden informationen",
+                "no sufficient information",
+                "insufficient information",
+                "not enough information",
+            ):
+                if _low.startswith(_marker):
+                    result = _trimmed.split("\n", 1)[0].rstrip()
+                    self._log_debug(
+                        "ollama",
+                        "summarize_sync: LLM-Selbstverneinung erkannt - "
+                        "Rueckgabe auf erste Zeile gekuerzt",
+                    )
+                    break
         if result and use_cache and cache_key is not None:
             self._cache_set(cache_key, result, ttl=self.cache_ttl)
         return result
@@ -70998,10 +76026,38 @@ class QueueManager:
                     f"shutdown: verarbeite Queue '{name}' (initial_size={initial_size}, timeout={remaining_time:.2f}s)",
                 )
 
+            # PATCH QUEUE-JOIN-TIMEOUT: queue.join() blockiert ewig, wenn
+            # task_done() nie gerufen wurde. Ersetzt durch Daemon-Thread mit
+            # Deadline = remaining_time. Danach übernimmt _drain_queue_with_timeout.
             try:
                 if hasattr(queue, "join"):
-                    queue.join()
-                    if debug:
+                    import threading as _thr_j
+                    _jt = _thr_j.Thread(
+                        target=queue.join,
+                        daemon=True,
+                        name=f"qjoin-{name}",
+                    )
+                    _jt.start()
+                    # PATCH QUEUE-JOIN-BUDGET-FIX: nur kleinen Teil des
+                    # Budgets für join() opfern, Rest bleibt fürs Draining.
+                    _join_budget = min(remaining_time * 0.25, 0.5)
+                    _jt.join(timeout=_join_budget)
+                    if _jt.is_alive():
+                        # PATCH QUEUE-JOIN-BUDGET-LOG: zeigte irreführend
+                        # remaining_time, obwohl wir nur _join_budget warten.
+                        logger.warning(
+                            f"shutdown: queue.join() für '{name}' nach "
+                            f"{_join_budget:.2f}s (Join-Budget) nicht "
+                            f"abgeschlossen – fahre fort "
+                            f"(Restbudget für Draining: "
+                            f"{max(0.0, remaining_time - _join_budget):.2f}s)"
+                        )
+                        if debug:
+                            log_debug(
+                                "queue",
+                                f"shutdown: queue.join() TIMEOUT für '{name}'",
+                            )
+                    elif debug:
                         log_debug(
                             "queue",
                             f"shutdown: queue.join() für '{name}' abgeschlossen",
@@ -71078,11 +76134,16 @@ class QueueManager:
 
         elapsed = time.monotonic() - start_time
 
-        if not all_drained and not force:
-            logger.info(
-                "shutdown: verbleibende Elemente werden nun mit force=True verworfen",
-            )
-            self._discard_remaining_queues()
+        # PATCH QUEUE-SHUTDOWN-FORCE-VERIFY: Bei force=True wurde die
+        # Verifikation übersprungen und all_drained blieb False, obwohl die
+        # Queue leer war. Jetzt: immer verifizieren; force steuert nur, ob
+        # vorher _discard_remaining_queues aufgerufen wird.
+        if not all_drained:
+            if not force:
+                logger.info(
+                    "shutdown: verbleibende Elemente werden nun mit force=True verworfen",
+                )
+                self._discard_remaining_queues()
             still_present = False
             for queue, _, name, _ in queue_configs:
                 if queue is not None:
@@ -78612,19 +83673,26 @@ class SummarizeDialog(BaseDialog):
             "in Markdown-Format.\n"
             "Ziel: Der Leser soll das Gefuehl haben, selbst dabei gewesen zu sein — "
             "wie ein Reisebericht an einen guten Freund.\n\n"
+            # PATCH PROMPT-NEUTRALIZE-ERZAEHLEND: konkrete Inhaltsbeispiele
+            # (Hangang/Sonnenuntergang/Food-Truck) entfernt. Sie wurden vom
+            # LLM bei inhaltsleerem Transkript wörtlich als Inhalt übernommen.
             "STRUKTUR (Markdown verwenden!):\n"
             "1. Einstieg (2-3 Saetze): Eine lebendige Szene aus dem Video.\n"
-            "2. Chronologische Abschnitte mit **Fett-Ueberschrift**, z.B.:\n"
-            "   **Der Sonnenuntergang am Hangang (한강)**\n"
-            "   - Details\n"
-            "   **Am Food-Truck**\n"
-            "   - Details\n"
+            "2. Chronologische Abschnitte mit **Fett-Ueberschrift**.\n"
+            "   Pro Abschnitt 1-3 Stichpunkte zu konkreten Details.\n"
+            "   Abschnittstitel und Details MUSS aus dem Transkript stammen.\n"
             "3. Fazit (1-2 Saetze): Was nimmt der Erzaehler mit?\n\n"
+            "PFLICHTREGELN:\n"
+            "• Verwende AUSSCHLIESSLICH Informationen aus dem TRANSKRIPT.\n"
+            "• Enthaelt das Transkript keine verwertbaren Details, antworte "
+            "EXAKT mit: 'Keine ausreichende Information im Transkript.'\n"
+            "• Erfinde KEINE Namen, Orte, Produkte oder Handlungen.\n"
+            "• Die STRUKTUR dient nur als Format-Geruest — nicht als Inhalt.\n\n"
             "REGELN:\n"
             "• Behalte die Markdown-Formatierung (Fett, Listen) bei.\n"
             "• Schreibe AKTIV und LEBENDIG: Farben, Geraeusche, Stimmung.\n"
-            "• Zeige statt zu erklaeren: 'Die untergehende Sonne taucht den "
-            "Han-Fluss (한강) in warmes Orange'.\n"
+            "• Zeige statt zu erklaeren — beschreibe die Szene mit eigenen "
+            "Worten, aber nur mit Inhalten aus dem Transkript.\n"
             "• Gefuehle erlaubt, aber nur aus dem Video abgeleitet.\n"
             "• VERBOTEN: 'Der Sprecher...', 'Das Video zeigt...', "
             "'Hier ist eine Zusammenfassung...'.\n"
@@ -78632,28 +83700,112 @@ class SummarizeDialog(BaseDialog):
             "{text}\n\n"
             "Erzaehlende Zusammenfassung:"
         ),
+        "Ausführlich · Inhaltswiedergabe (faktentreu)": (
+            # P9-P1-3: Inhaltswiedergabe statt Zusammenfassung.
+            # Unterschied: nicht verdichten, sondern vollstaendig nach-
+            # erzaehlen. Alle konkreten Details behalten (Preise, Namen,
+            # Orte, Mengen, Gegenstaende), keine Wertung, keine Auslassung.
+            "Gib den Inhalt des Videos faktentreu und vollstaendig wieder.\n"
+            "Ziel: Der Leser soll wissen, was im Video gezeigt und gesagt "
+            "wurde, ohne es selbst gesehen zu haben.\n\n"
+            "WICHTIG — UNTERSCHIED ZUR ZUSAMMENFASSUNG:\n"
+            "• Eine Zusammenfassung verdichtet und gewichtet (laesst weg).\n"
+            "• Eine Inhaltswiedergabe erzaehlt nach (laesst nichts weg).\n"
+            "• Du erstellst eine INHALTSWIEDERGABE, keine Zusammenfassung.\n\n"
+            # P11-P1e-A: Stichpunkte -> Fliesstext (Ziel A).
+            "STRUKTUR (Markdown verwenden!):\n"
+            "• Gliedere in 3-6 thematische oder chronologische Abschnitte "
+            "mit **Fett-Ueberschrift**.\n"
+            "• Jeder Abschnitt: 2-4 vollstaendige Saetze als Fliesstext.\n"
+            "• KEINE Stichpunkte, KEINE Bullet-Listen im Body.\n"
+            "• Jeder Satz MUSS ein konkretes Detail aus dem Transkript "
+            "enthalten (Zahl, Preis, Name, Zutat, Handlung).\n\n"
+            "BEISPIEL FUER DEN TON (Form nachahmen, Inhalt aus dem Transkript):\n"
+            "FALSCH (zu abstrakt, Stichpunkt):\n"
+            "  - Milch einraeumen\n"
+            "RICHTIG (konkret, Fliesstext):\n"
+            "  Die Mitarbeiterin prueft das Mindesthaltbarkeitsdatum der "
+            "Milch (3. und 4. November) und stellt die aeltere Packung "
+            "nach vorne. Danach fuellt sie die Regale mit Dreiecks-Kimbap, "
+            "Sandwiches und Kimbap auf.\n\n"
+            "REGELN:\n"
+            "• Konkrete Details: Orte, Namen, Preise, Mengen, Gegenstaende, "
+            "Aktivitaeten — woertlich aus dem Transkript.\n"
+            "• Mindestlaenge: 75% der Eingabe (sonst ist es eine "
+            "Zusammenfassung, keine Wiedergabe).\n"
+            # END P11-P1e-A
+            "• Keine Wertung ('toll', 'schoen', 'empfehlenswert').\n"
+            "• Keine Auslassung von Details, auch wenn sie unwichtig "
+            "erscheinen.\n"
+            "• Keine Saetze wie 'Das Video zeigt...', 'Der Sprecher...', "
+            "'Hier ist eine Zusammenfassung...'.\n"
+            "• Eigennamen in Originalsprache mit Uebersetzung in Klammern.\n"
+            "• Keine Spekulation.\n\n"
+            "{text}\n\n"
+            "Inhaltswiedergabe:"
+        ),
+        "Ausführlich · Thematisch (Lern-Zusammenfassung)": (
+            # P9-P2-4a: Sienna-Stil. Themenbloecke statt Zeitbloecke.
+            # Die eigentliche Topic-Zuordnung passiert in
+            # _extract_chunk_atoms (with_topics=True) — dieser Prompt
+            # beschreibt nur die Ausgabe-Form.
+            "Gib den Inhalt des Videos thematisch gruppiert und "
+            "faktentreu wieder.\n"
+            "Ziel: Der Leser soll verstehen, WELCHE Themen im Video "
+            "behandelt wurden — unabhaengig von der Reihenfolge.\n\n"
+            "STRUKTUR (Markdown):\n"
+            "• Gliedere in 5-8 THEMEN-Abschnitte mit **Fett-Titel**.\n"
+            "• Themen-Titel in Originalsprache (z.B. 성수/팝업, "
+            "음식/먹거리, 한강).\n"
+            # P9-P2-4e: 3-8 -> 8-15 (war Obergrenze statt Untergrenze)
+            "• Pro Thema 8-15 Stichpunkte. JEDER konkrete Fakt "
+            "aus dem Material MUSS erscheinen.\n"
+            "• Detailtiefe: Preise, Mengen, Namen, Gegenstaende, "
+            "Aktivitaeten — alles woertlich.\n"
+            "• Mindestens 4 Themen-Abschnitte.\n"
+            "• KEINE Zeitbloecke, KEINE chronologische Reihenfolge.\n\n"
+            "REGELN:\n"
+            "• Konkrete Details: Orte, Namen, Preise, Mengen, "
+            "Gegenstaende — woertlich aus dem Transkript.\n"
+            "• Keine Wertung, keine Auslassung.\n"
+            "• Keine Saetze wie 'Das Video zeigt...', 'Der Sprecher...'.\n"
+            "• Eigennamen in Originalsprache mit Uebersetzung in Klammern.\n"
+            "• ⚠️ KEINE Topic-Tags ([성수/팝업], [음식/먹거리] etc.) "
+            "als Praefix in der Ausgabe — die Zuordnung ist intern.\n\n"
+            "{text}\n\n"
+            "Thematische Zusammenfassung:"
+        ),
         "Ausführlich · Ausgewogen ⭐ (empfohlen)": (
             "Erstelle eine ausführliche, gut strukturierte Zusammenfassung "
             "des Videos in Markdown-Format.\n"
             "Ziel: Maximale Information mit angenehmer Lesbarkeit — zum Teilen, "
             "Archivieren und Weitergeben.\n\n"
+            # PATCH PROMPT-NEUTRALIZE-AUSGEWOGEN: konkrete Inhaltsbeispiele
+            # ('Hangang Ramen (한강라면)', 'Ttukseom (뚝섬) Hangang Park')
+            # entfernt. Sie wurden vom LLM bei inhaltsleerem Transkript
+            # als Inhalt übernommen.
             "STRUKTUR (Markdown verwenden!):\n"
             "1. Einleitungsabsatz (2-3 Saetze): Worum geht es? Kernaussage.\n"
-            "2. Thematische Abschnitte mit **Fett-Ueberschrift**, z.B.:\n"
-            "   **Kulinarische Spezialitaeten**\n"
-            "   - Konkrete Details mit Namen, Zahlen, Preisen\n"
-            "   - Weitere Details\n"
-            "   **Aktivitaeten**\n"
-            "   - Details\n"
+            "2. Thematische Abschnitte mit **Fett-Ueberschrift**.\n"
+            "   Pro Abschnitt 1-4 Stichpunkte zu konkreten Details.\n"
+            "   Abschnittstitel und Details MUSS aus dem Transkript stammen.\n"
             "3. Abschlussabsatz (1-2 Saetze): Was bleibt am Ende?\n\n"
+            "PFLICHTREGELN:\n"
+            "• Verwende AUSSCHLIESSLICH Informationen aus dem TRANSKRIPT.\n"
+            "• Enthaelt das Transkript keine verwertbaren Details, antworte "
+            "EXAKT mit: 'Keine ausreichende Information im Transkript.'\n"
+            "• Erfinde KEINE Namen, Orte, Produkte, Mengen oder Preise.\n"
+            "• Die STRUKTUR dient nur als Format-Geruest — nicht als Inhalt.\n\n"
             "REGELN:\n"
             "• Behalte die Markdown-Formatierung (Fett, Listen, Zeilenumbrueche) "
             "bei — keine Fliesstext-Umschreibung.\n"
-            "• Schreibe AKTIV, konkret: Zahlen, Namen, Mengen, Preise.\n"
+            "• Schreibe AKTIV, konkret: Zahlen, Namen, Mengen, Preise — "
+            "nur wenn im Transkript genannt.\n"
             "• VERBOTEN: 'Der Sprecher...', 'Das Video zeigt...', 'Der Besitzer...', "
             "'Hier ist eine Zusammenfassung...', 'In diesem Clip...'.\n"
-            "• Eigennamen in Originalsprache mit Uebersetzung in Klammern, "
-            "z.B. 'Ttukseom (뚝섬) Hangang Park', 'Hangang Ramen (한강라면)'.\n"
+            "• Eigennamen in Originalsprache mit Uebersetzung in Klammern. "
+            "Format-Vorlage: 'Name (Uebersetzung)'. NUR Namen, die im Transkript "
+            "tatsaechlich vorkommen.\n"
             "• Keine Spekulation. Nur was im Video gesagt wird.\n"
             "• Laenge: so lang wie noetig fuer vollstaendige Information.\n\n"
             "{text}\n\n"
@@ -78701,7 +83853,25 @@ class SummarizeDialog(BaseDialog):
         self.model = getattr(adv, "summarize_model", "llama3.1:8b")
         self.temperature = getattr(adv, "summarize_temperature", 0.1)
         self.strategy = getattr(adv, "summary_strategy", "Schnell (parallel)")
-        self.language = getattr(adv, "summary_language", "Deutsch")
+        # P9-P2-1: Sprache aus Transkription ableiten, wenn Setting
+        # auf Default (Deutsch) oder auto steht — sonst User-Wahl behalten.
+        _p9_lang_setting = getattr(adv, "summary_language", "Deutsch")
+        if _p9_lang_setting in ("Deutsch", "auto", "", None):
+            _p9_detected = self._p9_detect_transcript_language()
+            if _p9_detected:
+                self.language = _p9_detected
+                try:
+                    logger.warning(
+                        "[LANG-SRC] summary_language=%r -> abgeleitet: %r",
+                        _p9_lang_setting, _p9_detected,
+                    )
+                except Exception:
+                    pass
+            else:
+                self.language = _p9_lang_setting
+        else:
+            self.language = _p9_lang_setting
+        # END P9-P2-1
         self.style = getattr(adv, "summary_style", "Kompakt (3‑5 Sätze)")
         # === PATCH E1c2: user_context aus Settings ===
         self._user_context = getattr(adv, "summary_context", "") or ""
@@ -79050,6 +84220,23 @@ class SummarizeDialog(BaseDialog):
         if self._model_context_limit is not None:
             return self._model_context_limit
 
+        # PATCH P6-P2r-1: Registry-first (dynamisch aus _MODEL_METADATA)
+        try:
+            _reg_meta = _get_model_metadata(self.model)
+            _reg_ctx = int(_reg_meta.get("context_length", 0) or 0)
+            if _reg_ctx > 0:
+                if DEBUG_LEVEL >= 3:
+                    log_debug(
+                        "summarize",
+                        "_get_model_context_limit: Registry '%s' → %d Tokens",
+                        self.model,
+                        _reg_ctx,
+                    )
+                self._model_context_limit = _reg_ctx
+                return _reg_ctx
+        except Exception:
+            pass
+
         FALLBACK_LIMITS: dict[str, int] = {
             "llama3.1:8b": 128000,
             "llama3.1:70b": 128000,
@@ -79084,6 +84271,11 @@ class SummarizeDialog(BaseDialog):
             "wizardlm2:7b": 8192,
             "dolphin-mistral:latest": 8192,
             "dolphin-mixtral:latest": 32768,
+            # PATCH 34c-CTX: Qwen2.5-Serie (nativ 32k, konservativ 16k)
+            "qwen2.5:14b-instruct-q3_K_M": 16384,
+            "qwen2.5:7b-instruct-q5_K_M": 16384,
+            "qwen2.5-coder:7b": 16384,
+            "qwen2.5-coder:14b": 16384,
             "tinyllama": 2048,
             "orca-mini": 2048,
             "llama2:7b": 4096,
@@ -79894,6 +85086,23 @@ class SummarizeDialog(BaseDialog):
         """Extrahiert Titel und Transkriptionstext aus einer Datei."""
         title = ""
         text = content.strip()
+        # PATCH P7-P1-1b: JSON-Format erkennen (video_title + transcripts)
+        if text.startswith("{"):
+            try:
+                import json as _json
+                data = _json.loads(text)
+                meta = data.get("metadata") or {}
+                title = str(meta.get("video_title") or "")
+                transcripts = data.get("transcripts") or []
+                if transcripts:
+                    text = "\n".join(
+                        str(seg.get("text", ""))
+                        for seg in transcripts
+                        if seg.get("text")
+                    )
+                return title, text
+            except Exception:
+                pass  # Fallback auf TXT-Parser
         if "=== STREAM INFORMATION ===" in content:
             parts = re.split(r"=== (?:TRANSCRIPT|TRANSLATION) ===", content, maxsplit=1)
             info = parts[0]
@@ -79940,7 +85149,16 @@ class SummarizeDialog(BaseDialog):
                 self.TEMPLATES["Kompakt (3-5 Sätze)"],
             )
             if self.use_title_context and self.stream_title:
-                base = f"Titel: {self.stream_title}\n\n{base}"
+                # PATCH TITLE-AS-CONTEXT: Titel war vorher ungeschuetzt
+                # vor dem Prompt. LLM nutzte ihn als Narrativ-Schablone
+                # ("3 Stunden", "Snacks", "Passport") und erfand passende
+                # Inhalte. Jetzt explizit als Kontext markiert.
+                base = (
+                    "[TITEL — nur Orientierung, NICHT als Inhalt verwenden]\n"
+                    f"Titel: {self.stream_title}\n"
+                    "[ENDE TITEL — Zusammenfassung basiert nur auf dem TRANSKRIPT]\n\n"
+                    f"{base}"
+                )
             effective = f"{base}\n\n{style}"
             # === PATCH E1b: Kontext in effective_prompt ===
             _ctx = ""
@@ -79977,7 +85195,9 @@ class SummarizeDialog(BaseDialog):
         self._token_debounce_id = self.dialog.after(300, self._do_token_update)
 
     def _do_token_update(self) -> None:
-        """Führt das Token-Update durch."""
+        """Führt das Token-Update durch.
+        P9-P3-2: Map-Reduce-Erkennung — bei VODs ueber Limit
+        zeigt die Anzeige die geplante Chunk-Anzahl, nicht Panik."""
         self._token_debounce_id = None
         if not hasattr(self, "preview_text") or not self.preview_text.winfo_exists():
             return
@@ -79985,6 +85205,38 @@ class SummarizeDialog(BaseDialog):
         total_text = effective + "\n\n" + self.text
         tokens = self._estimate_tokens(total_text)
         limit = self._get_model_context_limit()
+        # P9-P3-2: Map-Reduce-Modus pruefen
+        try:
+            _adv = getattr(getattr(self, "gui", None), "advanced_settings", None)
+            _max_chunk = getattr(_adv, "summary_max_chunk_tokens", 2000) or 2000
+        except Exception:
+            _max_chunk = 2000
+        try:
+            _max_chunk = max(500, int(_max_chunk))
+        except Exception:
+            _max_chunk = 2000
+        _n_chunks_est = max(1, -(-tokens // _max_chunk))
+        _is_map_reduce = (tokens > limit and _n_chunks_est >= 2)
+        if _is_map_reduce:
+            # P9-P3-2b: nur EIN Label zeigt Details (token_label),
+            # context_label bleibt kurz -> keine Doppel-Anzeige
+            if hasattr(self, "context_bar") and self.context_bar is not None:
+                try:
+                    self.context_bar.config(width=0, bg="#238636")
+                    if hasattr(self, "context_label"):
+                        self.context_label.config(text="✅ Map-Reduce")
+                except Exception:
+                    pass
+            if hasattr(self, "token_label"):
+                try:
+                    self.token_label.config(
+                        text=f"📊 ~{_n_chunks_est} Calls à ≤{_max_chunk} Tok · OK",
+                        fg=CURRENT_THEME.SUCCESS,
+                    )
+                except Exception:
+                    pass
+            return
+        # Kein Map-Reduce: normale Anzeige
         self._update_context_bar(tokens, limit)
         if hasattr(self, "token_label"):
             if tokens <= limit * 0.8:
@@ -80505,6 +85757,46 @@ class SummarizeDialog(BaseDialog):
                                 _avail_preview,
                             )
                             self.model = _resolved
+                            # P11-P1b: aktive Modell-Wahl via Dialog
+                            # (nur bei echtem Fallback, 1x pro Dialog-Instanz)
+                            try:
+                                _p11b_want = (
+                                    _cur
+                                    and _cur != _resolved
+                                    and not getattr(self, "_model_choice_shown", False)
+                                )
+                                if _p11b_want:
+                                    self._model_choice_shown = True
+                                    _p11b_pref = _cur
+                                    _p11b_res = _resolved
+                                    _p11b_reas = _reason
+                                    _p11b_avl = list(_avail) if _avail else []
+
+                                    def _p11b_trigger():
+                                        try:
+                                            self._show_model_choice_dialog(
+                                                preferred=_p11b_pref,
+                                                resolved=_p11b_res,
+                                                available=_p11b_avl,
+                                                reason=_p11b_reas,
+                                            )
+                                        except Exception as _p11b_dlg_exc:
+                                            log_debug(
+                                                "summarize",
+                                                f"P11-P1b Dialog-Fehler: {_p11b_dlg_exc}",
+                                            )
+
+                                    try:
+                                        self._safe_after(100, _p11b_trigger)
+                                    except Exception:
+                                        # Fallback: direkter Aufruf
+                                        _p11b_trigger()
+                            except Exception as _p11b_exc:
+                                log_debug(
+                                    "summarize",
+                                    f"P11-P1b Trigger-Fehler: {_p11b_exc}",
+                                )
+                            # END P11-P1b
                         elif _resolved:
                             if _debug:
                                 log_debug(
@@ -80737,6 +86029,7 @@ class SummarizeDialog(BaseDialog):
         max_retries: int = 3,
         retry_delay_base: float = 1.0,
         timeout_seconds: float = 120.0,
+        options_override=None,  # P9-P2-2-fix-v2: explizite GenerateOptions
     ) -> str | None:
         """Fasst einen einzelnen Text‑Chunk mit dem Ollama‑Modell zusammen."""
         if not chunk or not isinstance(chunk, str) or not chunk.strip():
@@ -80761,7 +86054,15 @@ class SummarizeDialog(BaseDialog):
             )
             clean_chunk = clean_chunk[:MAX_CHUNK_LENGTH]
 
+        # PATCH P6-P2u-5: num_ctx im Cache-Key berücksichtigen
+        _cache_ctx = None
+        try:
+            _cache_ctx = self._get_model_context_limit()
+        except Exception:
+            pass
         cache_key = self._get_chunk_cache_key(clean_chunk, prompt, temperature)
+        if _cache_ctx:
+            cache_key = f"{cache_key}|ctx={_cache_ctx}"
         try:
             cached = self._chunk_cache.get(cache_key)
             if cached is not None:
@@ -80809,6 +86110,38 @@ class SummarizeDialog(BaseDialog):
                 start_time = time.perf_counter()
 
                 with self._ollama_usage(timeout=current_timeout) as summarizer:
+                    # PATCH P6-P2u-2: dynamisches num_ctx INNERHALB with
+                    _chunk_options = None
+                    # P9-P2-2-fix-v2: externer Override hat Vorrang
+                    if options_override is not None:
+                        _chunk_options = options_override
+                    else:
+                        try:
+                            _reg_ctx = summarizer.get_model_context_limit()
+                            _chunk_tokens = max(1, len(clean_chunk) // 2)
+                            _prompt_tokens = max(1, len(prompt or "") // 3)
+                            _needed = _chunk_tokens + _prompt_tokens + 1500
+                            _needed_rounded = ((_needed + 2047) // 2048) * 2048
+                            _num_ctx_eff = max(4096, min(_reg_ctx, _needed_rounded))
+                            _opts_cls = getattr(summarizer, "GenerateOptions", None)
+                            if _opts_cls is not None:
+                                _chunk_options = _opts_cls(
+                                    temperature=effective_temp,
+                                    num_predict=2048,
+                                    num_ctx=_num_ctx_eff,
+                                )
+                                log_debug(
+                                    "summarize",
+                                    f"num_ctx dynamisch: registry={_reg_ctx}, "
+                                    f"chunk_tokens={_chunk_tokens}, "
+                                    f"prompt_tokens={_prompt_tokens}, "
+                                    f"eff={_num_ctx_eff}",
+                                )
+                        except Exception as _e:
+                            log_debug(
+                                "summarize",
+                                f"num_ctx-Options fehlgeschlagen: {_e}",
+                            )
                     result = summarizer.summarize_sync(
                         text=clean_chunk,
                         prompt=prompt,
@@ -80816,7 +86149,7 @@ class SummarizeDialog(BaseDialog):
                         chunk_callback=chunk_callback,
                         cancel_event=abort_event,
                         use_cache=False,
-                        options=None,
+                        options=_chunk_options,
                         output_format=None,
                         force_refresh=False,
                     )
@@ -81290,6 +86623,89 @@ class SummarizeDialog(BaseDialog):
         return text
     # === END PATCH F11a ===
 
+    # P9-P1-2c: Atom-Quelle (True=Original, False=Map-Ergebnis)
+    # Fallback-Schalter: bei Problemen auf False setzen -> alte Doppel-Logik.
+    # P11-P2d-V1: reactivated. P9-P1-2c-revert documented a
+    # historical hang on original chunks, but was never
+    # diagnosed. Testing against a real VOD to confirm.
+    _cs_use_original_chunks: bool = True  # P11-P2d-V1 (P9-P1-2c-revert aufgehoben)
+    # END P11-P2d-V1
+
+    # P9-P1-2b: Sprach-Lock fuer Map-Prompt
+    _MAP_LANG_LOCKS: ClassVar[dict[str, str]] = {
+        "Deutsch": (
+            "- Antworte AUSSCHLIESSLICH auf Deutsch. Keine Zeichen "
+            "aus anderen Schriftsystemen (kein Chinesisch, Koreanisch, "
+            "Japanisch, Englisch, Kyrillisch). Keine Meta-Kommentare, "
+            "keine Sprachanalysen, keine Hinweise auf Sprachprobleme.\n\n"
+        ),
+        "Koreanisch": (
+            "- 한국어로만 답하세요. 다른 문자 체계(독일어, 영어, 중국어, "
+            "일본어)를 사용하지 마세요. 메타 코멘트, 언어 분석, "
+            "언어 문제 언급 금지.\n\n"
+        ),
+        "Englisch": (
+            "- Respond ONLY in English. No characters from other "
+            "writing systems (no German, Korean, Chinese, Japanese). "
+            "No meta-comments, no language analysis, no mention of "
+            "language problems.\n\n"
+        ),
+        "Französisch": (
+            "- Répondez UNIQUEMENT en français. Pas de caractères "
+            "d'autres systèmes d'écriture (pas d'allemand, coréen, "
+            "chinois, japonais). Pas de méta-commentaires, pas "
+            "d'analyse linguistique.\n\n"
+        ),
+        "Spanisch": (
+            "- Responde SOLO en español. Sin caracteres de otros "
+            "sistemas de escritura (sin alemán, coreano, chino, "
+            "japonés). Sin meta-comentarios, sin análisis lingüístico.\n\n"
+        ),
+    }
+
+    def _get_map_language_lock(self) -> str:
+        """P9-P1-2b: Liefert den sprachabhaengigen Sprach-Lock
+        fuer den Map-Prompt. Fallback: Deutsch (CJK-Schutz bleibt)."""
+        _lang = getattr(self, "language", None) or "Deutsch"
+        return self._MAP_LANG_LOCKS.get(
+            _lang, self._MAP_LANG_LOCKS["Deutsch"],
+        )
+
+    # P9-P2-1: Transkriptionssprache erkennen (fuer Sprach-Ableitung)
+    def _p9_detect_transcript_language(self) -> str | None:
+        """Erkennt die Hauptsprache der Transkription.
+        Returns: 'Koreanisch'/'Englisch'/... oder None bei Unsicherheit."""
+        try:
+            gui = getattr(self, "gui", None)
+            if gui is None:
+                return None
+            # 1) language_detector bevorzugen
+            ld = getattr(gui, "language_detector", None)
+            if ld is not None:
+                for attr in ("detected_language", "language", "current_language"):
+                    _v = getattr(ld, attr, None)
+                    if isinstance(_v, str) and _v.strip():
+                        _m = {"ko": "Koreanisch", "de": "Deutsch",
+                              "en": "Englisch", "ja": "Japanisch",
+                              "zh": "Chinesisch (vereinfacht)",
+                              "fr": "Französisch", "es": "Spanisch"}
+                        _key = _v.strip().lower()[:2]
+                        return _m.get(_key, _v.strip().capitalize())
+            # 2) Fallback: Transkriptions-Text scannen (Hangul > 10%)
+            _txt = getattr(gui, "_last_transcription_text", None) or ""
+            if _txt:
+                _hangul = sum(1 for ch in _txt[:5000]
+                              if "\uac00" <= ch <= "\ud7a3")
+                if _hangul / max(1, len(_txt[:5000])) > 0.10:
+                    return "Koreanisch"
+            return None
+        except Exception as _p9e:
+            try:
+                logger.warning("[LANG-SRC] Erkennung fehlgeschlagen: %s", _p9e)
+            except Exception:
+                pass
+            return None
+
     # === PATCH F13a: _get_map_chunk_prompt ===
     def _get_map_chunk_prompt(self) -> str:
         """Prompt fuer einen einzelnen Map-Chunk.
@@ -81311,11 +86727,11 @@ class SummarizeDialog(BaseDialog):
             "- Keine Wiederholungen.\n"
             # PATCH G: minimal - Zeitmarken in map prompt
             "- Zeitmarken [MM:SS]/[HH:MM:SS] woertlich beibehalten.\n"
-            "- Antworte AUSSCHLIESSLICH auf Deutsch. Keine chinesischen, "
-            "koreanischen, japanischen oder englischen Zeichen. "
-            "Keine Meta-Kommentare. Keine Sprachanalysen.\n\n"
-            "Ausschnitt:\n{text}\n\n"
-            "Beschreibung des Ausschnitts:"
+            # P9-P1-2b: sprachabhaengiger CJK-Schutz (war hartcodiert Deutsch)
+            + self._get_map_language_lock()
+            # END P9-P1-2b-hotfix
+            + "Ausschnitt:\n{text}\n\n"
+            + "Beschreibung des Ausschnitts:"
         )
     # === END PATCH F13a ===
 
@@ -81348,6 +86764,1344 @@ class SummarizeDialog(BaseDialog):
             )
         return text
     # === END PATCH F13g-a ===
+
+    def _extract_video_duration_sec(self) -> float:
+        """PATCH 34e-hier-reduce-v2: Video-Dauer aus timed_transcriptions
+        oder self.text ermitteln. Fallback: 0.0.
+        """
+        # 1) timed_transcriptions
+        try:
+            tt = getattr(self, "_timed_transcriptions", None)
+            if tt:
+                _ends = []
+                for _seg in tt:
+                    _e = getattr(_seg, "end", None)
+                    if _e:
+                        try:
+                            _ends.append(float(_e))
+                        except Exception:
+                            pass
+                if _ends:
+                    return max(_ends)
+        except Exception:
+            pass
+        # 2) self.text — Zeitmarken [MM:SS.mmm] oder [HH:MM:SS,mmm]
+        try:
+            import re as _re_dur
+            _txt = getattr(self, "text", "") or ""
+            if _txt:
+                _pat = r"\[(\d{1,2}):(\d{2})(?::(\d{2}))?(?:[.,]\d{3})?"
+                _max = 0.0
+                for _m in _re_dur.finditer(_pat, _txt):
+                    try:
+                        if _m.group(3):
+                            _t = (int(_m.group(1)) * 3600
+                                  + int(_m.group(2)) * 60
+                                  + int(_m.group(3)))
+                        else:
+                            _t = int(_m.group(1)) * 60 + int(_m.group(2))
+                        if _t > _max:
+                            _max = float(_t)
+                    except Exception:
+                        continue
+                return _max
+        except Exception:
+            pass
+        return 0.0
+
+    # PATCH 34e-content-selection: (1) _extract_chunk_atoms
+    # P10-P2b-v2: JSON-Schema mit Enum fuer structured output
+    def _get_topic_schema(self) -> dict:
+        # P10-P2b-hotfix
+        """Erzeugt Schema dynamisch (Enum aus _TOPIC_ALL)."""
+        return {
+            "type": "object",
+            "properties": {
+                "topics": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "i": {"type": "integer"},
+                            "t": {
+                                "type": "string",
+                                "enum": list(self._TOPIC_ALL),
+                            },
+                        },
+                        "required": ["i", "t"],
+                    },
+                },
+            },
+            "required": ["topics"],
+        }
+
+    def _build_topic_instruction(self) -> str:
+        """P9-P2-4a: Topic-Tag-Instruktion fuer Atom-Prompt.
+        Wird nur eingebunden, wenn with_topics=True."""
+        _topics_str = ", ".join(
+            f"[{t}]" for t in self._TOPIC_LIST
+        )
+        return (
+            "\u26a0\ufe0f \uac01 \uc0ac\uc2e4 \uc55e\uc5d0 "
+            "\uc8fc\uc81c \ud0dc\uadf8\ub97c \ubd99\uc774\uc138\uc694. "
+            "\uc0ac\uc6a9 \uac00\ub2a5\ud55c \uc8fc\uc81c: "
+            + _topics_str + "\n"
+            + "\ud615\uc2dd: [\uc8fc\uc81c] \uc0ac\uc2e4 \ub0b4\uc6a9\n"
+            + "\uc608: [\uc74c\uc2dd/\uba39\uac70\ub9ac] "
+            + "\ub9c8\ub77c\uaf2c\uce58\ub294 10\uac1c\uc5d0 "
+            + "1\ub9cc\uc6d0\uc785\ub2c8\ub2e4.\n"
+            + "\n"
+            + "\u26a0\ufe0f \uc911\uc694 1: \ubaa8\ub4e0 "
+            + "\uc0ac\uc2e4\uc5d0 \ubc18\ub4dc\uc2dc \uc8fc\uc81c "
+            + "\ud0dc\uadf8\ub97c \ubd99\uc774\uc138\uc694. "
+            + "\ud0dc\uadf8 \uc5c6\ub294 \uc0ac\uc2e4\uc740 "
+            + "\uc548 \ub429\ub2c8\ub2e4.\n"
+            + "\u26a0\ufe0f \uc911\uc694 2: \uadf8\uc640 "
+            + "\ubcc4\uac1c\ub85c, \uc774 \ubd80\ubd84\uc758 "
+            + "\ubaa8\ub4e0 \uad6c\uccb4\uc801 \uc0ac\uc2e4\uc744 "
+            + "\ube60\uc9d0\uc5c6\uc774 \ucd94\ucd9c\ud558\uc138\uc694 "
+            + "(\ucd5c\uc18c 10-15\uac1c). \ud3ec\uc2a4\ud2b8\ub294 "
+            + "\ubc29\ubc95\uc77c \ubfd0, \uc0ac\uc2e4\uc758 "
+            + "\uc218\ub97c \uc904\uc774\uc9c0 \ub9c8\uc138\uc694.\n"
+            + "\n"
+            + "\u26a0\ufe0f \uc2dc\uac04 \ud45c\uc2dc"
+            + "([MM:SS], [HH:MM:SS], [\u2192 ...]) \ubc0f "
+            + "TEIL \ub9c8\ucee4 \ucd9c\ub825 \uae08\uc9c0. "
+            + "\uc0ac\uc2e4 \ub0b4\uc6a9\ub9cc \ucd9c\ub825\ud558\uc138\uc694.\n\n"
+        )
+
+    # P9-P2-4a: feste Topic-Liste fuer thematische Gruppierung
+    # P10-P2a: Grob-Topics (unveraendert)
+    _TOPIC_LIST: ClassVar[tuple[str, ...]] = (
+        "성수/팝업",
+        "무인 가게",
+        "할로윈/축제",
+        "음식/먹거리",
+        "한강",
+        "전통/문화",
+        "Sonstiges",
+    )
+
+    # P10-P2a: Fein-Topics fuer Sonstiges (TaxoAdapt-Idee)
+    _TOPIC_SONSTIGES_SUB: ClassVar[tuple[str, ...]] = (
+        "Sonstiges/Handwerk",   # 기와집, 도자기, 공예
+        "Sonstiges/Musik",      # 버스킹, 노래, 공연
+        "Sonstiges/Alltag",     # 사람들, 거리, 날씨
+        "Sonstiges/Reise",      # 버스, 이동, 지하철
+        "Sonstiges",            # echter Fallback
+    )
+
+    # P10-P2a: Vollstaendige Topic-Liste fuer Klassifikation
+    _TOPIC_ALL: ClassVar[tuple[str, ...]] = (
+        *_TOPIC_LIST[:-1],
+        *_TOPIC_SONSTIGES_SUB,
+    )
+
+    def _extract_chunk_atoms(
+        self,
+        chunk_text: str,
+        chunk_idx: int,
+        temperature: float,
+        abort_event,
+        with_topics: bool = False,
+        overcapture: bool = False,  # P9-P3-1a
+    ) -> list[str]:
+        """Extrahiert atomare Fakten aus einem Chunk (deterministisch).
+
+        Kein "Fasse zusammen" — nur "Liste Fakten". Damit kann der
+        Lost-in-the-Middle-Effekt nicht auftreten: Jeder Chunk wird
+        einzeln verarbeitet, kein Chunk kann "vergessen" werden.
+        """
+        if not chunk_text or not chunk_text.strip():
+            return []
+
+        _atom_prompt = (
+            "\ub2e4\uc74c\uc740 \ube44\ub514\uc624 \ud55c \ubd80\ubd84\uc758 "
+            "\uc804\uc0ac\ubcf8\uc785\ub2c8\ub2e4.\n"
+            "\uc774 \ubd80\ubd84\uc5d0\uc11c \uc5b8\uae09\ub41c "
+            "\uad6c\uc0b4\uc801\uc778 \uc0ac\uc2e4\ub9cc "
+            "\ucd94\ucd9c\ud558\uc138\uc694:\n"
+            "\u2022 \uc7a5\uc18c, \uc774\ub984, \uc22b\uc790, "
+            "\uac00\uaca9, \ud65c\ub3d9, \uc74c\uc2dd, \uc0ac\ubb3c\n"
+            "\u2022 \ud55c \uc904\uc5d0 \ud558\ub098\uc529, "
+            "\uad6c\uc0b4\uc801\uc73c\ub85c (2-3\ubb38\uc7a5)\n"
+            "\u2022 \ud574\uc11d\ud558\uac70\ub098 \ud3c9\uac00\ud558\uc9c0 "
+            "\ub9c8\uc138\uc694\n"
+            "\u2022 \ucd94\uc815\ud558\uc9c0 \ub9c8\uc138\uc694\n"
+            "\u2022 \uc6d0\ubb38\uc758 \ud45c\ud604\uc744 \uadf8\ub300\ub85c "
+            "\uc0ac\uc6a9\ud558\uc138\uc694\n"
+            "\u2022 \uc2dc\uac04 \ud45c\uc2dc\ub294 \ubb34\uc2dc\ud558\uc138\uc694 "
+            "(\uc2dc\uc2a4\ud15c\uc774 \ucc98\ub9ac\ud569\ub2c8\ub2e4)\n\n"
+            # P9-P2-4a: optionaler Topic-Tag (nur wenn with_topics)
+            + (self._build_topic_instruction() if with_topics else "")
+            # P9-P3-1a: over-capture fuer Pass 1
+            + (self._build_overcapture_instruction() if overcapture else "")
+            + "\uc804\uc0ac\ubcf8:\n"
+            + f"{chunk_text}\n\n"
+            + "\uc0ac\uc2e4 \ubaa9\ub85d (\ud55c \uc904\uc5d0 \ud558\ub098):"
+        )
+
+        # P11-P2d-V2: Guard DW_SUMMARY_MIN_WORDS fuer Atom-Extraktion
+        # temporaer abschalten (gleiches Pattern wie P10-P2b-v2b in
+        # _classify_topics_pass2, Z. 86310-86340). Der 40-Woerter-Guard
+        # macht kurze Chunks (<40 W) zu einer einzigen Warnung statt zu
+        # Atomen. Fuer Summary korrekt, fuer Atom-Extraktion falsch.
+        # try/finally: auch bei return [] im except-Block wird der
+        # Guard garantiert zurueckgesetzt (kein Env-Leak bei parallelen
+        # Aufrufen aus anderen Threads).
+        import os as _os_p2d
+        _prev_guard = _os_p2d.environ.get("DW_SUMMARY_MIN_WORDS")
+        _os_p2d.environ["DW_SUMMARY_MIN_WORDS"] = "0"
+        try:
+            result = self._summarize_chunk(
+                chunk_text,
+                _atom_prompt,
+                temperature,
+                chunk_callback=None,
+                abort_event=abort_event,
+            )
+        except Exception as _at_exc:
+            try:
+                logger.warning(
+                    "[ATOMS] Chunk %d/%s FEHLER: %s",
+                    chunk_idx + 1,
+                    getattr(self, "_atoms_total", "?"),
+                    _at_exc,
+                )
+            except Exception:
+                pass
+            return []
+        finally:
+            if _prev_guard is None:
+                _os_p2d.environ.pop("DW_SUMMARY_MIN_WORDS", None)
+            else:
+                _os_p2d.environ["DW_SUMMARY_MIN_WORDS"] = _prev_guard
+            # END P11-P2d-V2
+
+        if not result:
+            return []
+
+        import re as _re_cs
+        atoms: list[str] = []
+        for _line in result.split("\n"):
+            _line = _line.strip()
+            if not _line:
+                continue
+            _line = _re_cs.sub(r"^[-*\u2022]\s*", "", _line)
+            _line = _re_cs.sub(r"^\d+[\.\)]\s*", "", _line)
+            _line = _line.strip()
+            if len(_line) < 5 or len(_line) > 300:
+                continue
+            atoms.append(_line)
+        return atoms
+    # END PATCH 34e-content-selection (1)
+
+    # PATCH 34e-content-selection: (2) _select_diverse_atoms
+    def _select_diverse_atoms(
+        self,
+        all_atoms_with_pos: list[tuple[int, str]],
+        max_atoms: int = 40,
+        similarity_threshold: float = 0.6,
+    ) -> list[tuple[int, str]]:
+        """Deterministische Diversitaets-Auswahl via Jaccard-Aehnlichkeit.
+
+        Kein LLM-Call. Entfernt Duplikate (z.B. 벼룩시장 in 2 Gruppen)
+        und behaelt max_atoms vielfaeltigste Atome.
+        """
+        if not all_atoms_with_pos:
+            return []
+
+        # P10-P1b: Zahlen-Atome VOR Round-Robin nach vorne
+        try:
+            import re as _re_p10b
+            _num_re = _re_p10b.compile(
+                r"\d|\uc6d0|\uac1c|\uba85|\uc2dc\uac04|\ubd84"
+                r"|\ub9cc\uc6d0|\ucc9c\uc6d0"
+            )
+            _num_first = []
+            _rest = []
+            for _pos, _atom in all_atoms_with_pos:
+                if _num_re.search(_atom or ""):
+                    _num_first.append((_pos, _atom))
+                else:
+                    _rest.append((_pos, _atom))
+            if _num_first:
+                all_atoms_with_pos = _num_first + _rest
+                try:
+                    logger.warning(
+                        "[P10-P1b] Zahlen-Atome zuerst: %d/%d",
+                        len(_num_first), len(_num_first) + len(_rest),
+                    )
+                except Exception:
+                    pass
+        except Exception as _p10be:
+            try:
+                logger.warning("[P10-P1b] Fehler: %s", _p10be)
+            except Exception:
+                pass
+        # END P10-P1b
+
+        # PATCH 34e-cs-fix3: Round-Robin statt sequenzieller Quota.
+        # Jede Runde nimmt 1 Atom pro Chunk -> alle Chunks vertreten.
+        _unique_chunks = sorted(set(pos for pos, _ in all_atoms_with_pos))
+        if not _unique_chunks:
+            return []
+
+        # Atome pro Chunk gruppieren (Reihenfolge bleibt erhalten)
+        _by_chunk: dict[int, list[str]] = {ci: [] for ci in _unique_chunks}
+        for pos, atom in all_atoms_with_pos:
+            _by_chunk[pos].append(atom)
+
+        selected: list[tuple[int, str]] = []
+        _round = 0
+        skipped_by_quota = 0
+
+        # Helper: Duplikat-Check
+        def _is_dup(atom: str) -> bool:
+            # P9-P2-4b: Topic-Tag vor Jaccard entfernen
+            _clean_atom = self._parse_topic_tag(atom)[1]
+            atom_words = set(_clean_atom.lower().split())
+            if len(atom_words) < 3:
+                return False
+            for _, sel_atom in selected:
+                _clean_sel = self._parse_topic_tag(sel_atom)[1]
+                sel_words = set(_clean_sel.lower().split())
+                if not sel_words:
+                    continue
+                _inter = len(atom_words & sel_words)
+                _union = len(atom_words | sel_words)
+                _jac = _inter / _union if _union > 0 else 0.0
+                if _jac > similarity_threshold:
+                    return True
+            return False
+
+        while len(selected) < max_atoms:
+            _took_this_round = 0
+            for ci in _unique_chunks:
+                if len(selected) >= max_atoms:
+                    break
+                if _round >= len(_by_chunk[ci]):
+                    skipped_by_quota += 1
+                    continue
+                atom = _by_chunk[ci][_round]
+                if _is_dup(atom):
+                    continue
+                selected.append((ci, atom))
+                _took_this_round += 1
+            if _took_this_round == 0:
+                break
+            _round += 1
+
+        # Diagnose-Log
+        _final_counts: dict[int, int] = {}
+        for pos, _ in selected:
+            _final_counts[pos] = _final_counts.get(pos, 0) + 1
+        try:
+            logger.warning(
+                "[CONTENT-SEL] Atome pro Chunk (Round-Robin): %s "
+                "(rounds=%d, skipped_empty=%d)",
+                dict(sorted(_final_counts.items())),
+                _round,
+                skipped_by_quota,
+            )
+        except Exception:
+            pass
+
+        # P10-P1-cleanup: alter Block entfernt
+        return selected
+        # END PATCH 34e-cs-fix3
+    # END PATCH 34e-content-selection (2)
+
+    # P9-P2-4d: Zeitstempel/Marker aus Atom entfernen
+    def _strip_timestamps_from_atom(self, atom: str) -> str:
+        """Entfernt [MM:SS], [HH:MM:SS], [X → Y]-Zeitmarken,
+        TEIL-Marker und Klammer-Zeit-Suffixe aus einem Atom."""
+        import re as _re
+        if not atom:
+            return atom or ""
+        _ts = r"\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?"
+        # 1) [MM:SS → MM:SS] oder [MM:SS,mmm → MM:SS,mmm]
+        atom = _re.sub(
+            rf"\[\s*{_ts}\s*\u2192\s*{_ts}\s*\]", "", atom,
+        )
+        # 2) [MM:SS] oder [HH:MM:SS]
+        atom = _re.sub(rf"\[\s*{_ts}\s*\]", "", atom)
+        # 3) (TEIL X/Y | beliebig)
+        atom = _re.sub(
+            r"\(\s*TEIL\s+\d+/\d+[^)]*\)", "", atom,
+        )
+        # 4) [TEIL X/Y | beliebig] oder [TEIL X/Y]
+        atom = _re.sub(
+            r"\[\s*TEIL\s+\d+/\d+[^\]]*\]", "", atom,
+        )
+        # 5) Standalone (MM:SS – MM:SS) am Ende
+        atom = _re.sub(
+            rf"\(\s*{_ts}\s*[\u2013\u2014-]\s*{_ts}\s*\)",
+            "", atom,
+        )
+        # Whitespace normalisieren
+        atom = _re.sub(r"[ \t]{2,}", " ", atom).strip()
+        return atom
+
+    # P9-P2-4h: Post-Processing der Topic-Gruppen
+    def _clean_topic_groups(
+        self, topic_groups: dict[str, list[str]],
+    ) -> dict[str, list[str]]:
+        """Filtert Duplikate, Fragmente, leere Topics."""
+        cleaned: dict[str, list[str]] = {}
+        seen: set[str] = set()
+        _removed_dup = 0
+        _removed_frag = 0
+        for _t, _atoms in topic_groups.items():
+            _keep: list[str] = []
+            for _a in _atoms:
+                _key = _a.strip().lower()
+                if not _key:
+                    _removed_frag += 1
+                    continue
+                # Duplikat (case-insensitive, exakt)
+                if _key in seen:
+                    _removed_dup += 1
+                    continue
+                seen.add(_key)
+                # Fragment: < 10 Zeichen (Koreanisch: '나왔어요.' = 9)
+                if len(_a.strip()) < 10:
+                    _removed_frag += 1
+                    continue
+                # Fragment: endet ohne Satzzeichen/Verb
+                _a_strip = _a.strip()
+                if not any(_a_strip.endswith(_c) for _c in
+                           ('다', '요', '까', '.', '!', '?', '。')):
+                    _removed_frag += 1
+                    continue
+                _keep.append(_a)
+            if _keep:
+                # P10-P2c: Subs immer behalten (auch bei 1-2 Atomen)
+                _is_sub = _t in getattr(
+                    self, "_TOPIC_SONSTIGES_SUB", (),
+                ) and _t != "Sonstiges"
+                if _is_sub or len(_keep) >= 2:
+                    cleaned[_t] = _keep
+        # P10-P2c: Cluster-Aware — Sonstiges behalten wenn >= 5 Atome
+        if 'Sonstiges' in cleaned and len(cleaned['Sonstiges']) < 5:
+            del cleaned['Sonstiges']
+        try:
+            logger.warning(
+                "[TOPIC-CLEAN] %d -> %d Topics, "
+                "removed_dup=%d, removed_frag=%d",
+                len(topic_groups), len(cleaned),
+                _removed_dup, _removed_frag,
+            )
+        except Exception:
+            pass
+        return cleaned
+
+    # P9-P3-1a: Over-Capture-Instruktion fuer Pass 1
+    def _build_overcapture_instruction(self) -> str:
+        return (
+            "\u26a0\ufe0f \uc911\uc694: \uac00\ub2a5\ud55c \ub9ce\uc740 "
+            "\uad6c\uccb4\uc801 \uc0ac\uc2e4\uc744 \ucd94\ucd9c\ud558\uc138\uc694.\n"
+            "\uc0ac\uc2e4\uc758 \uc218\ub97c \uc904\uc774\uc9c0 \ub9c8\uc138\uc694. "
+            "\ubd80\ubd84\uc801\uc778 \uc0ac\uc2e4\ub3c4 \ud3ec\ud568\ud558\uc138\uc694.\n"
+            "\ucd5c\uc18c 15\uac1c \uc774\uc0c1\uc758 \uc0ac\uc2e4\uc744 "
+            "\ucd94\ucd9c\ud558\ub824\uace0 \ub178\ub825\ud558\uc138\uc694.\n"
+            "\uc694\uc57d\ud558\uc9c0 \ub9c8\uc138\uc694. \ub098\uc5f4\ud558\uc138\uc694.\n\n"
+        )
+
+    # P9-P3-1a: Pass-2 Topic-Klassifikation (JSON, robust)
+    def _classify_topics_pass2(
+        self,
+        atoms_flat: list[tuple[int, str]],
+        temperature: float,
+        abort_event,
+    ) -> dict[str, str]:
+        """P9-P3-1d-v3: Topic-Klassifikation (LLM + Keyword-Fallback).
+
+        Fallback-Kette pro Batch:
+          1. LLM-Prompt -> JSON-Antwort
+          2. Greedy JSON-Regex -> Sanitize -> json.loads
+          3. Regex auf i/t-Paare
+          4. Keyword-Match pro Atom
+        """
+        import json as _json
+        import re as _re
+        if not atoms_flat:
+            return {}
+        _topics_str = ", ".join(f"[{t}]" for t in self._TOPIC_LIST)
+        _kw_map = self._topic_keyword_map()
+        _result: dict[str, str] = {}
+        _n_llm = 0
+        _n_kw = 0
+        _batch = 20
+        _total_batches = max(1, -(-len(atoms_flat) // _batch))
+        _batch_idx = 0
+        # P11-P0f-V2: Zaehler fuer tatsaechlich verarbeitete Atome
+        _p11f_processed_count = 0
+        # END P11-P0f-V2-init
+        for _start in range(0, len(atoms_flat), _batch):
+            if abort_event and abort_event.is_set():
+                break
+            _batch_idx += 1
+            # P9-P3-3: Phasen-Anzeige Topic-Batch
+            self._p9_set_phase("Topic", _batch_idx, _total_batches)
+            _slice = atoms_flat[_start:_start + _batch]
+            _lines = [f"{_i}. {_a}" for _i, (_ci, _a) in enumerate(_slice)]
+            _prompt = (
+                "Classify each fact into exactly one topic.\n"
+                f"Topics: {_topics_str}\n\n"
+                "Facts:\n" + "\n".join(_lines) + "\n\n"
+                'Return JSON only: {"topics":[{"i":0,"t":"TOPIC"},...]}\n'
+                "One entry per index. No prose. No markdown."
+            )
+            # P10-P2b-v2b: structured output bevorzugen
+            _out = None
+            try:
+                with self._ollama_usage(timeout=90.0) as _summ:
+                    _out = _summ.summarize_sync(
+                        text="\n".join(_lines),
+                        prompt=_prompt,
+                        temperature=0.0,
+                        cancel_event=abort_event,
+                        use_cache=False,
+                        output_format=self._get_topic_schema(),
+                    )
+            except Exception as _e:
+                logger.warning(
+                    "[TOPIC-P2] structured-Fehler: %s (Prompt-Fallback)",
+                    _e,
+                )
+                _out = None
+            if not _out:
+                # P10-P1c: Guard temporaer deaktivieren
+                import os as _os_p10c
+                _prev_guard = _os_p10c.environ.get(
+                    "DW_SUMMARY_MIN_WORDS"
+                )
+                _os_p10c.environ["DW_SUMMARY_MIN_WORDS"] = "0"
+                try:
+                    _out = self._summarize_chunk(
+                        "\n".join(_lines), _prompt, 0.0,
+                        chunk_callback=None, abort_event=abort_event,
+                        max_retries=1, timeout_seconds=90.0,
+                    )
+                except Exception as _e2:
+                    logger.warning(
+                        "[TOPIC-P2] Prompt-Fallback-Fehler: %s", _e2,
+                    )
+                    _out = None
+                finally:
+                    if _prev_guard is None:
+                        _os_p10c.environ.pop(
+                            "DW_SUMMARY_MIN_WORDS", None
+                        )
+                    else:
+                        _os_p10c.environ[
+                            "DW_SUMMARY_MIN_WORDS"
+                        ] = _prev_guard
+            # END P10-P2b-v2b
+
+            _parsed: dict[int, str] = {}
+            if _out:
+                _m = _re.search(r"\{.*\}", _out, _re.DOTALL)
+                _data = None
+                if _m:
+                    _cand = _m.group(0)
+                    _cand2 = _re.sub(r"'([^']*)'", r'"\1"', _cand)
+                    _cand2 = _re.sub(r",\s*([}\]])", r"\1", _cand2)
+                    for _c in (_cand2, _cand):
+                        try:
+                            _data = _json.loads(_c)
+                            break
+                        except Exception:
+                            _data = None
+                if _data is None:
+                    _pairs = _re.findall(
+                        r'"?i"?\s*:\s*(\d+)\s*,\s*"?t"?\s*:\s*"([^"]+)"',
+                        _out,
+                    )
+                    if _pairs:
+                        _data = {"topics": [
+                            {"i": int(_i), "t": _t} for _i, _t in _pairs
+                        ]}
+                        logger.warning(
+                            "[TOPIC-P2] Regex-Fallback: %d Paare", len(_pairs),
+                        )
+                if _data and isinstance(_data.get("topics"), list):
+                    for _entry in _data["topics"]:
+                        try:
+                            _idx = int(_entry.get("i"))
+                            _t = str(_entry.get("t", "")).strip().strip("[]")
+                        except Exception:
+                            continue
+                        if 0 <= _idx < len(_slice) and _t in self._TOPIC_LIST:
+                            _parsed[_idx] = _t
+                else:
+                    logger.warning(
+                        "[TOPIC-P2] Parse-Fail (Raw 300): %r",
+                        _out[:300],
+                    )
+
+            _kw_this = 0
+            _batch_stats = {"kw_strong": 0, "kw_1_llm_sonst": 0,
+                            "llm_ok": 0, "kw_fallback": 0}
+            for _i, (_ci, _a) in enumerate(_slice):
+                _kw_t = self._classify_by_keywords(_a, _kw_map)
+                _kw_scores = self._keyword_scores(_a, _kw_map)
+                _kw_max = max(_kw_scores.values()) if _kw_scores else 0
+                if _kw_max >= 2:
+                    _t = _kw_t
+                    _batch_stats["kw_strong"] += 1
+                    _n_kw += 1
+                    _kw_this += 1
+                elif _kw_max == 1 and _i in _parsed and (
+                    _parsed[_i] == "Sonstiges"
+                ):
+                    # LLM sagt "Sonstiges", Keyword hat Signal
+                    _t = _kw_t
+                    _batch_stats["kw_1_llm_sonst"] += 1
+                    _n_kw += 1
+                    _kw_this += 1
+                elif _i in _parsed:
+                    _t = _parsed[_i]
+                    _batch_stats["llm_ok"] += 1
+                    _n_llm += 1
+                else:
+                    _t = _kw_t
+                    _batch_stats["kw_fallback"] += 1
+                    _n_kw += 1
+                    _kw_this += 1
+                _result[_a] = _t
+                _p11f_processed_count += 1
+            # P10-P2f: erweiterte Batch-Diagnose
+            try:
+                logger.warning(
+                    "[TOPIC-P2] Batch %d-%d: strong=%d, "
+                    "kw_1_sonst=%d, llm=%d, fallback=%d",
+                    _start, _start + len(_slice) - 1,
+                    _batch_stats["kw_strong"],
+                    _batch_stats["kw_1_llm_sonst"],
+                    _batch_stats["llm_ok"],
+                    _batch_stats["kw_fallback"],
+                )
+            except Exception:
+                pass
+            if _kw_this:
+                logger.warning(
+                    "[TOPIC-P2] Batch %d-%d: %d/%d via Keyword",
+                    _start, _start + len(_slice) - 1,
+                    _kw_this, len(_slice),
+                )
+
+        _topic_counts: dict[str, int] = {}
+        for _t in _result.values():
+            _topic_counts[_t] = _topic_counts.get(_t, 0) + 1
+
+        # P11-P0f-V2: Duplikat-Diagnose
+        # - processed == len(atoms_flat): alle Atome verarbeitet (kein Verlust)
+        # - processed > len(_result): Duplikate (gleicher Text, by-design)
+        # - processed < len(atoms_flat): echter Verlust (Bug!)
+        try:
+            _p11f_actual = len(atoms_flat)
+            _p11f_aborted = bool(abort_event and abort_event.is_set())
+            if not _p11f_aborted and _p11f_processed_count < _p11f_actual:
+                _run_log_event(
+                    "invariant.violated",
+                    name="classify.atom_loss",
+                    processed=_p11f_processed_count,
+                    expected=_p11f_actual,
+                    lost=_p11f_actual - _p11f_processed_count,
+                )
+            _p11f_dup = _p11f_processed_count - len(_result)
+            if _p11f_dup > 0:
+                _run_log_event(
+                    "classify.duplicates",
+                    processed=_p11f_processed_count,
+                    unique=len(_result),
+                    dup_count=_p11f_dup,
+                )
+        except Exception:
+            pass
+        # END P11-P0f-V2
+
+        # P11-P0c: Invarianten Klassifikations-Phase
+        # 1) jedes Topic muss in _TOPIC_ALL sein (sonst Datenfehler upstream)
+        # 2) coverage-Ratio als Info (kein Alarm, nur Beobachtung)
+        try:
+            _valid_topics = set(getattr(self, "_TOPIC_ALL", ()) or ())
+            if _valid_topics:
+                _invalid = sorted(
+                    {t for t in _result.values() if t not in _valid_topics}
+                )
+                if _invalid:
+                    _run_log_event(
+                        "invariant.violated",
+                        name="classify.topic_valid",
+                        invalid_topics=_invalid[:5],
+                        total_invalid=len(_invalid),
+                    )
+            _run_log_event(
+                "classify.coverage",
+                classified=len(_result),
+                total_atoms=len(atoms_flat),
+                ratio=round(len(_result) / max(1, len(atoms_flat)), 3),
+                llm=_n_llm,
+                kw=_n_kw,
+            )
+        except Exception:
+            pass
+        # END P11-P0c
+        # P11-P0b: Counter (Klassifikation-Bilanz)
+        try:
+            _run_counter_inc("llm.classify.llm_count", _n_llm)
+            _run_counter_inc("kw.hits", _n_kw)
+        except Exception:
+            pass
+        logger.warning(
+            "[TOPIC-P2] SUMMARY: %d/%d klassifiziert "
+            "(LLM=%d, KW=%d), Topics=%s",
+            len(_result), len(atoms_flat), _n_llm, _n_kw,
+            dict(sorted(_topic_counts.items())),
+        )
+        return _result
+
+    def _topic_keyword_map(self) -> dict[str, tuple[str, ...]]:
+        """P9-P3-1e: Keyword-Map fuer deterministischen Topic-Fallback."""
+        return {
+            "\uc131\uc218/\ud31d\uc5c5": (
+                "\uc131\uc218", "\ud31d\uc5c5", "\ud3ec\ud1a0\uc874",
+                "\ub098\uc774\ud0a4", "\uc1fc\ud551", "\uc637",
+                "\ubcbc\ub8e9\uc2dc\uc7a5",  # P11-P3: 벼룩시장 -> 성수/팝업
+            ),
+            "\ubb34\uc778 \uac00\uac8c": (
+                "\ubb34\uc778", "\uc810\uc6d0", "\uacb0\uc81c", "QR",
+                "\uc790\ub3d9", "\ube75\uc9d1",
+            ),
+            "\ud560\ub85c\uc70c/\ucd95\uc81c": (
+                "\ud560\ub85c\uc70c", "\ud638\ubc15", "\ud574\uace8",
+                "\uc720\ub839", "\ucd95\uc81c", "\uc7a5\uc2dd",
+                "\ubc84\uc2a4\ud0b9", "\uacf5\uc911\uc804\ud654",
+            ),
+            # END P10-P2f-B
+            "\uc74c\uc2dd/\uba39\uac70\ub9ac": (
+                "\ub77c\uba74", "\ub5a1", "\uae40\uce58",
+                "\ud30c\uc2a4\ud0c0", "\uc0cc\ub4dc\uc704\uce58",
+                "\ud0c0\ucf54\uc57c\ud0a4", "\ub9c8\ub77c",
+                "\uc74c\uc2dd", "\uba39", "\ub9db", "\ube75",
+                "\uc6b0\uc720", "\uc18c\uc2a4", "\uc7a0\uce58",
+                "\ud30c\uc804", "\ub3c4\ud1a0\ub9ac",
+                "\ub5a1\ubcf6\uc774", "\ud53c\uc790", "\uad6d\uc218",
+                "\ud3b8\uc758\uc810", "\ucef5", "\uc57c\ub044",
+                "\ud568",
+                # P10-P2f-B: konkrete Fehl-Woerter aus 04:58
+                "\uc7a0\uce58\uad6d\uc218", "\uc7a0\uce58",
+                "\uc57c\uae30\uc18c\ubc14", "\ubcf6\uc740",
+                "\ubd80\uc0b0", "\uc0b4\uc544",
+                "\ud0d5\uba54\uae30", "\uc2dd\uc0ac",
+                "\uc2dd\ub2f9", "\uce74\ud398", "\ub808\uc2a4\ud1a0\ub791",
+            ),
+            "\ud55c\uac15": (
+                "\ud55c\uac15", "\ub178\uc744", "\uc9c0\ud558\ucd08",
+                "\uacf5\uc6d0",
+            ),
+            "\uc804\ud1b5/\ubb38\ud654": (
+                "\uae30\uc640", "\uc804\ud1b5", "\uc61b\ub0a0",
+                "\ub3c4\uc790\uae30", "\ubb38\ud654",
+                # P10-P2f-B
+                "\uae30\uc640\uc9d1", "\ud55c\uc625", "\uac74\ucd95",
+                "\ubb34\ub2a9", "\ub3c4\uc7a5",
+            ),
+            # P10-P2b-v2: Fein-Topics fuer Sonstiges
+            "Sonstiges/Handwerk": (
+                "\uae30\uc640", "\ud55c\uc625", "\ub3c4\uc790\uae30",
+                "\uacf5\uc608", "\uad6c\uacbd", "\uc608\uc220",
+                "\ubaa8\uc591", "\ub3c4\uc7a5", "\uadf8\ub9bc",
+            ),
+            "Sonstiges/Musik": (
+                "\ubc84\uc2a4\ud0b9", "\ub178\ub798", "\uacf5\uc5f0",
+                "\uc74c\uc545", "\ubb34\ub300", "\ub178\ub798\ud558",
+                # P10-P2f-B
+                "\uc5f0\uc8fc", "\uc7a5\uae30", "\ub178\ub798\ud558",
+            ),
+            "Sonstiges/Alltag": (
+                "\uc0ac\ub78c\ub4e4", "\uac70\ub9ac", "\ub0a0\uc528",
+                "\ubd84\uc704\uae30", "\ubaa8\uc2b5", "\uac74\ubb3c",
+            ),
+            "Sonstiges/Reise": (
+                "\ubc84\uc2a4", "\uc9c0\ud558\ucd08", "\uc774\ub3d9",
+                "\uc5ec\ud589", "\ub3c4\ucc29", "\ucd9c\ubc1c",
+            ),
+        }
+
+    # P10-P2f: Keyword-Scores ohne Entscheidung
+    # END P10-P2f-A
+    def _keyword_scores(
+        self, atom: str, kw_map: dict[str, tuple[str, ...]],
+    ) -> dict[str, int]:
+        """Score pro Topic (Anzahl Keyword-Matches)."""
+        if not atom:
+            return {}
+        _low = atom.lower()
+        _scores: dict[str, int] = {}
+        for _topic, _kws in kw_map.items():
+            _hits = sum(1 for _k in _kws if _k.lower() in _low)
+            if _hits:
+                _scores[_topic] = _hits
+        return _scores
+
+    def _classify_by_keywords(
+        self, atom: str, kw_map: dict[str, tuple[str, ...]],
+    ) -> str:
+        """P9-P3-1e: Deterministischer Topic-Fallback via Keywords."""
+        if not atom:
+            return "Sonstiges"
+        _low = atom.lower()
+        _scores: dict[str, int] = {}
+        for _topic, _kws in kw_map.items():
+            _hits = sum(1 for _k in _kws if _k.lower() in _low)
+            if _hits:
+                _scores[_topic] = _hits
+        if not _scores:
+            return "Sonstiges"
+        _max = max(_scores.values())
+        # P10-P2b-v2: erst Grob-Topics (ohne Sonstiges),
+        # dann Subs, dann Sonstiges
+        for _t in self._TOPIC_LIST:
+            if _t != "Sonstiges" and _scores.get(_t) == _max:
+                return _t
+        for _t in self._TOPIC_SONSTIGES_SUB:
+            if _t != "Sonstiges" and _scores.get(_t) == _max:
+                return _t
+        return "Sonstiges"
+
+    # P9-P3-3: Phasen-Fortschritt im Status-Label
+    def _p9_set_phase(self, phase, cur, tot, extra=""):
+        try:
+            _txt = f"🔄 {phase} {cur}/{tot}"
+            if extra:
+                _txt += f" · {extra}"
+            self._set_status(_txt)
+        except Exception:
+            pass
+
+    def _p9_write_run_diagnostics(self, data: dict) -> None:
+        import json as _json
+        from pathlib import Path as _Path
+        try:
+            _dir = _Path.home() / ".local" / "share" / "dragonwhisperer"
+            _dir.mkdir(parents=True, exist_ok=True)
+            _ts = __import__("time").strftime("%Y%m%d_%H%M%S")
+            data = dict(data)
+            data["timestamp"] = _ts
+            _latest = _dir / "last_run.json"
+            _latest.write_text(
+                _json.dumps(data, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            _hist = _dir / f"run_{_ts}.json"
+            _hist.write_text(
+                _json.dumps(data, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            # Ring-Puffer: nur die letzten 10 behalten
+            _files = sorted(_dir.glob("run_*.json"))
+            for _old in _files[:-10]:
+                try:
+                    _old.unlink()
+                except Exception:
+                    pass
+            logger.warning("[DIAG] geschrieben: %s", _latest)
+        except Exception as _e:
+            logger.warning("[DIAG] Schreiben fehlgeschlagen: %s", _e)
+
+    # P10-P2e: Subs auf Grob-Topics mappen (fuer Ausgabe)
+    def _map_sub_to_main(self, topic: str) -> str:
+        """Mappt Sub-Topic auf Grob-Topic fuer die Ausgabe-Gruppierung."""
+        _map = {
+            "Sonstiges/Handwerk": "전통/문화",
+            "Sonstiges/Musik": "할로윈/축제",  # 버스킹/공연 passt zu Festen
+            "Sonstiges/Alltag": "Sonstiges",
+            "Sonstiges/Reise": "Sonstiges",
+        }
+        return _map.get(topic, topic)
+
+    # END P10-P2e
+    # P9-P2-4b: Topic-Tag Parsing
+    def _parse_topic_tag(self, atom: str) -> tuple[str | None, str]:
+        """Parst [topic]-Prefix aus Atom. Returns (topic_or_None, clean)."""
+        import re as _re
+        if not atom:
+            return None, atom or ""
+        m = _re.match(r"^\s*\[([^\]]+)\]\s*(.+)$", atom, _re.DOTALL)
+        if not m:
+            return None, atom
+        _tag = m.group(1).strip()
+        _rest = m.group(2).strip()
+        if _tag in self._TOPIC_LIST:
+            return _tag, _rest
+        return None, atom
+
+    # PATCH 34e-content-selection: (3) _content_selection_reduce
+    def _content_selection_reduce(
+        self,
+        cleaned_valid: list[str],
+        chunks: list,
+        temperature: float,
+        abort_event,
+        max_atoms: int = 60,  # PATCH 34e-cs-fix4-A: war 40
+    ) -> str:
+        """Ersetzt _hierarchical_reduce durch Content-Selection-Pipeline.
+
+        Pipeline:
+          1. Pro Chunk 5-15 atomare Fakten extrahieren (LLM)
+          2. Alle Atome sammeln + Positionsindex merken
+          3. Deterministische Diversitaets-Auswahl (max 40 Atome)
+          4. Nach Zeitblock gruppieren -> combined mit [TEIL X/Y | ...]
+        """
+        n = len(cleaned_valid)
+        if n == 0:
+            return ""
+        # P9-P2-4b: thematischer Modus?
+        _is_thematic = "Thematisch" in (
+            getattr(self, "style", "") or ""
+        )
+        try:
+            logger.warning("[TOPIC] thematisch=%s", _is_thematic)
+        except Exception:
+            pass
+        # P9-P3-1b: Pass-2-Topic-Map (None = Single-Pass-Fallback)
+        self._p9_topic_map = None
+        self._p10_sub_merge_map = {}  # P10-P2f-C
+        _untagged = 0
+
+        try:
+            self._atoms_total = n
+        except Exception:
+            pass
+
+        # P9-P1-2c: Atome aus Original-Chunks (statt Map-Ergebnissen)
+        # Begruendung: Map-Phase reduziert auf ~1500 Zeichen und verliert
+        # Detail (Preise, Namen, Gegenstaende). Originale sind bereits
+        # halluzinations-gefiltert (_strip_hallucinations_from_input
+        # vor _split_into_chunks), also sicher als Atom-Quelle.
+        _cs_use_orig = getattr(self, "_cs_use_original_chunks", True)
+        if _cs_use_orig and len(chunks) == len(cleaned_valid):
+            _atom_source = chunks
+            _atom_src_label = "original"
+        else:
+            _atom_source = cleaned_valid
+            _atom_src_label = "map"
+        try:
+            logger.warning(
+                "[CONTENT-SEL] Atom-Quelle: %s (%d Chunks)",
+                _atom_src_label, len(_atom_source),
+            )
+        except Exception:
+            pass
+        # END P9-P1-2c
+        chunk_atoms: list[list[str]] = []
+        for ci, chunk in enumerate(_atom_source):
+            # P9-P3-3: Phasen-Anzeige Atom-Loop
+            self._p9_set_phase("Atome", ci + 1, n)
+            try:
+                # P9-P3-1b: Pass 1 = over-capture, KEINE Tags
+                atoms = self._extract_chunk_atoms(
+                    chunk, ci, temperature, abort_event,
+                    with_topics=False,
+                    overcapture=_is_thematic,
+                )
+                # P9-P1-2c: CJK-Sicherheitsnetz auf Atome (Hangul bleibt)
+                if atoms:
+                    atoms = [
+                        self._strip_cjk(a) for a in atoms if a.strip()
+                    ]
+            except Exception:
+                atoms = []
+            chunk_atoms.append(atoms)
+            # PATCH 34e-cs-fix2-C: Leere Chunks explizit loggen
+            if len(atoms) == 0:
+                try:
+                    logger.warning(
+                        "[ATOMS] Chunk %d/%d FEHLER (0 Atome, "
+                        "Fallback: Chunk wird in combined fehlen!)",
+                        ci + 1, n,
+                    )
+                except Exception:
+                    pass
+            try:
+                logger.warning(
+                    "[ATOMS] Chunk %d/%d: %d Atome",
+                    ci + 1, n, len(atoms),
+                )
+            except Exception:
+                pass
+            # END PATCH 34e-cs-fix2-C
+
+        # P9-P3-1b: Pass 2 - Topic-Klassifikation fuer alle Atome
+        if _is_thematic and chunk_atoms:
+            _all_flat = [
+                (ci, a)
+                for ci, atoms in enumerate(chunk_atoms)
+                for a in atoms
+            ]
+            try:
+                self._p9_topic_map = self._classify_topics_pass2(
+                    _all_flat, temperature, abort_event,
+                )
+            except Exception as _p2e:
+                logger.warning("[TOPIC-P2] fehlgeschlagen: %s", _p2e)
+                self._p9_topic_map = None
+        all_atoms_with_pos: list[tuple[int, str]] = []
+        for ci, atoms in enumerate(chunk_atoms):
+            for atom in atoms:
+                all_atoms_with_pos.append((ci, atom))
+
+        total_extracted = len(all_atoms_with_pos)
+        if total_extracted == 0:
+            try:
+                logger.warning(
+                    "[CONTENT-SEL] 0 Atome extrahiert - Fallback auf Hierarchie",
+                )
+            except Exception:
+                pass
+            raise RuntimeError("Keine Atome extrahiert")
+
+        # P9-P2-4g: bei thematisch mehr Atome (5 Topics x ~18)
+        _max_atoms_eff = max_atoms
+        if _is_thematic:
+            _max_atoms_eff = max(max_atoms, 90)
+        selected = self._select_diverse_atoms(
+            all_atoms_with_pos, max_atoms=_max_atoms_eff,
+        )
+        try:
+            logger.warning(
+                "[CONTENT-SEL] %d Chunks -> %d Atome -> %d ausgewaehlt",
+                n, total_extracted, len(selected),
+            )
+        except Exception:
+            pass
+
+        combined_parts: list[str] = []
+        _topic_used = False
+
+        # P9-P2-4b: thematische Gruppierung versuchen
+        if _is_thematic:
+            # END P10-P2f-C
+            _topic_groups: dict[str, list[str]] = {}
+            _p2_map = getattr(self, "_p9_topic_map", None) or {}
+            for (ci, a) in selected:
+                if _p2_map:
+                    _t = _p2_map.get(a)
+                    _clean = a
+                    if _t is None:
+                        _untagged += 1
+                        _t = "Sonstiges"
+                else:
+                    _t, _clean = self._parse_topic_tag(a)
+                    if _t is None:
+                        _untagged += 1
+                        _t = "Sonstiges"
+                # P9-P2-4d: Zeitstempel/Marker entfernen
+                _clean = self._strip_timestamps_from_atom(_clean)
+                if not _clean:
+                    continue
+                # P10-P2e: Subs auf Grob-Topic fuer Ausgabe
+                _t_out = self._map_sub_to_main(_t)
+                # P10-P2f-C: echtes Merge-Tracking
+                if _t != _t_out:
+                    if not hasattr(self, "_p10_sub_merge_map"):
+                        self._p10_sub_merge_map = {}
+                    _set = self._p10_sub_merge_map.setdefault(
+                        _t_out, set(),
+                    )
+                    _set.add(_t)
+                _topic_groups.setdefault(_t_out, []).append(_clean)
+            # P9-P2-4h: Duplikate + Fragmente rausfiltern
+            _topic_groups = self._clean_topic_groups(_topic_groups)
+            # P11-P0c-B: Gruppen-Invarianten (Info, kein Violation)
+            try:
+                _p11c_group_counts = {
+                    _k: len(_v) for _k, _v in _topic_groups.items()
+                }
+                _run_log_event(
+                    "group.atom_counts",
+                    counts=_p11c_group_counts,
+                    total=sum(_p11c_group_counts.values()),
+                    n_topics=len(_p11c_group_counts),
+                )
+                _p11c_tiny = [
+                    _k for _k, _n in _p11c_group_counts.items() if _n < 2
+                ]
+                if _p11c_tiny:
+                    _run_log_event(
+                        "invariant.soft",
+                        name="group.tiny",
+                        topics=_p11c_tiny[:5],
+                    )
+            except Exception:
+                pass
+            # END P11-P0c-B-groups
+            if len(_topic_groups) >= 2:
+                _topic_used = True
+                for _t, _atoms in _topic_groups.items():
+                    _label = f"[THEMA: {_t}]"
+                    _block = _label + "\n" + "\n".join(
+                        f"\u2022 {a}" for a in _atoms
+                    )
+                    combined_parts.append(_block)
+                try:
+                    # P10-P2f-C: echte Merge-Statistik
+                    _merge_map = getattr(
+                        self, "_p10_sub_merge_map", {},
+                    )
+                    _merge_summary = {
+                        _k: sorted(_v) for _k, _v in _merge_map.items()
+                    }
+                    logger.warning(
+                        "[TOPIC] Gruppierung: %d Topics, "
+                        "untagged=%d, %s",
+                        len(_topic_groups), _untagged,
+                        list(_topic_groups.keys()),
+                    )
+                    if _merge_summary:
+                        logger.warning(
+                            "[TOPIC] Subs gemerged: %s", _merge_summary,
+                        )
+                    self._p10_last_merge = _merge_summary
+                except Exception:
+                    pass
+            else:
+                try:
+                    logger.warning(
+                        "[TOPIC] zu wenige Topics (%d) - "
+                        "Fallback Zeitblock",
+                        len(_topic_groups),
+                    )
+                except Exception:
+                    pass
+
+        if not _topic_used:
+            # alter Zeitblock-Code (unveraendert)
+            n_groups = 3
+            group_size = max(1, (n + n_groups - 1) // n_groups)
+            _duration = self._extract_video_duration_sec()
+            for gi in range(n_groups):
+                start_ci = gi * group_size
+                end_ci = min(n, (gi + 1) * group_size)
+                if start_ci >= n:
+                    break
+                block_atoms = [
+                    a for (ci, a) in selected if start_ci <= ci < end_ci
+                ]
+                if not block_atoms:
+                    continue
+                _label = f"[TEIL {gi + 1}/{n_groups}]"
+                _block = _label + "\n" + "\n".join(
+                    f"\u2022 {a}" for a in block_atoms
+                )
+                combined_parts.append(_block)
+
+        combined = "\n\n".join(combined_parts)
+        try:
+            logger.warning(
+                "[CONTENT-SEL] combined: %d Zeichen (%d Bloecke)",
+                len(combined), len(combined_parts),
+            )
+        except Exception:
+            pass
+        # P9-P3-1b: Stats fuer Diagnose
+        self._p9_last_stats = {
+            "chunks": n,
+            "atoms_total": total_extracted,
+            "atoms_selected": len(selected),
+            "topics": (
+                list(_topic_groups.keys())
+                if _is_thematic and _topic_used else []
+            ),
+            "untagged": _untagged if _is_thematic else 0,
+            "combined_chars": len(combined),
+        }
+        return combined
+    # END PATCH 34e-content-selection (3)
+
+    def _build_group_synthesis_prompt(
+        self, group_text: str, group_idx: int, group_total: int,
+        time_label: str = "",
+    ) -> str:
+        """PATCH 34e-hier-reduce: Prompt fuer Zwischen-Summary einer Gruppe.
+
+        Bewusst OHNE Kapitel-Anweisung, OHNE Style-Block, OHNE 75%-Regel.
+        Ziel: nur "behalte alle Details". Die finale Synthese macht
+        spaeter die Struktur (Kapitel, Anti-Recency, 75%).
+        """
+        # PATCH 34e-group-fix: Koreanisch + Anti-Hallu + UNTER-TEIL-Anker
+        _label_prefix = time_label + "\n" if time_label else ""
+        return (
+            _label_prefix
+            + f"{group_total}\uac1c\uc758 \uc5b8\ud130-\ud14c\uc77c\uc744 "
+            "\ubc1b\uc2b5\ub2c8\ub2e4. "
+            "\ub2e4\uc74c\uc740 \ud55c \ube44\ub514\uc624 \ud074\ub9bd\uc758 "
+            "\ud55c \ubd80\ubd84\uc785\ub2c8\ub2e4.\n"
+            "\u26a0\ufe0f \uc911\uc694: "
+            f"[UNTER-TEIL 1/{group_total}], "
+            f"[UNTER-TEIL 2/{group_total}], "
+            f"[UNTER-TEIL 3/{group_total}] "
+            "\ubaa8\ub450 \ubc18\ub4dc\uc2dc \ub2e4\ub8e8\uc138\uc694. "
+            "\uc5b4\ub290 \ud558\ub098\ub3c4 \uc0dd\ub7b5\ud558\uc9c0 "
+            "\ub9c8\uc138\uc694.\n"
+            "\u26a0\ufe0f \ubc18\ub4dc\uc2dc \ud55c\uad6d\uc5b4\ub85c\ub9cc "
+            "\uc791\uc131\ud558\uc138\uc694.\n"
+            "\u26a0\ufe0f \uc8fc\uc5b4\uc9c4 \uc785\ub825\uc758 \ub0b4\uc6a9\ub9cc "
+            "\uc0ac\uc6a9\ud558\uc138\uc694. "
+            "\uc5b8\uc5b4 \ud559\uc2b5 \ud301, \ucd94\uc815, "
+            "\ud3c9\uac00\ub294 \uc0ac\uc6a9\ud558\uc9c0 \ub9c8\uc138\uc694.\n"
+            "\u26a0\ufe0f \uc694\ub9ac \uc774\ub984\uc740 \uc785\ub825\uc758 "
+            "\ud45c\uae30\ub97c \uadf8\ub300\ub85c \uc0ac\uc6a9\ud558\uc138\uc694. "
+            "\uc608: '\ud06c\ub9bc \ub5a1\ubcf6\uc774'\ub97c "
+            "'\ud06c\ub9bc \ub808\ubaac \ucf00\uc774\ud06c'\ub85c "
+            "\ubc14\uafb8\uc9c0 \ub9c8\uc138\uc694.\n"
+            "\ubaa8\ub4e0 \uc774\ub984, \uc7a5\uc18c, \uc22b\uc790, "
+            "\uac00\uaca9, \uc2dc\uac04\uc744 \ubcf4\uc874\ud558\uc138\uc694.\n"
+            "\uc644\uc804\ud55c \ubb38\uc7a5\uc73c\ub85c \uc791\uc131\ud558\uc138\uc694. "
+            "\uc11c\ub85c\uc5c6\uc774 \ubc14\ub85c \uc2dc\uc791\ud558\uc138\uc694.\n\n"
+            f"{group_text}\n\n"
+            "\uc694\uc57d:"
+        )
+
+    def _hierarchical_reduce(
+        self,
+        cleaned_valid: list[str],
+        chunks: list,
+        temperature: float,
+        abort_event,
+        group_size: int = 3,
+    ) -> str:
+        """PATCH 34e-hier-reduce: Hierarchisches Map-Reduce.
+
+        Teilt die Chunk-Summaries in Gruppen zu je *group_size* und
+        fasst jede Gruppe zu einer Zwischen-Summary zusammen. Die
+        Zwischen-Summaries werden zum combined-Text fuer die finale
+        Synthese verbunden.
+
+        Fallback: Bei Fehler einer Gruppe wird der Roh-Text der Gruppe
+        verwendet (nie Datenverlust).
+        """
+        n = len(cleaned_valid)
+        if n <= group_size:
+            try:
+                logger.warning(
+                    "[HIER] %d Chunks <= group_size=%d - keine Hierarchie",
+                    n, group_size,
+                )
+            except Exception:
+                pass
+            return "\n\n".join(cleaned_valid)
+
+        groups = [
+            cleaned_valid[i:i + group_size]
+            for i in range(0, n, group_size)
+        ]
+        intermediate: list[str] = []
+
+        # PATCH 34e-hier-reduce-v2: Video-Dauer und proportionale
+        # Zeitbereiche je Gruppe
+        _duration = self._extract_video_duration_sec()
+        _n_groups = len(groups)
+        if _duration > 0:
+            _group_dur = _duration / _n_groups
+        else:
+            _group_dur = 0.0
+
+        try:
+            logger.warning(
+                "[HIER] %d Chunks -> %d Gruppen (group_size=%d, "
+                "duration=%.1fs)",
+                n, _n_groups, group_size, _duration,
+            )
+        except Exception:
+            pass
+
+        for gi, group in enumerate(groups):
+            # Sub-Chunks explizit labeln
+            _sub_parts = []
+            for _si, _sc in enumerate(group):
+                _sub_parts.append(
+                    f"[UNTER-TEIL {_si + 1}/{len(group)}]\n{_sc}"
+                )
+            group_text = "\n\n".join(_sub_parts)
+
+            # Zeitlabel berechnen
+            # P9-P2-3d-v2: kein Zeit-Label mehr
+            time_label = f"[TEIL {gi + 1}/{_n_groups}]"
+
+            prompt = self._build_group_synthesis_prompt(
+                group_text, gi + 1, _n_groups, time_label=time_label,
+            )
+            try:
+                summary = self._summarize_chunk(
+                    group_text,
+                    prompt,
+                    temperature,
+                    chunk_callback=None,
+                    abort_event=abort_event,
+                )
+                if summary and summary.strip():
+                    # Zeitlabel voranstellen
+                    intermediate.append(
+                        time_label + "\n" + summary.strip()
+                    )
+                    try:
+                        logger.warning(
+                            "[HIER] Gruppe %d/%d OK: %d -> %d Zeichen "
+                            "(label=%r)",
+                            gi + 1, _n_groups,
+                            len(group_text), len(summary), time_label,
+                        )
+                    except Exception:
+                        pass
+                    # PATCH 34e-hier-content-log: Inhalt jeder Zwischen-Summary
+                    try:
+                        logger.warning(
+                            "[HIER-CONTENT] Gruppe %d/%d: %r",
+                            gi + 1, _n_groups, summary[:500],
+                        )
+                    except Exception:
+                        pass
+                    continue
+            except Exception as _hier_exc:
+                try:
+                    logger.warning(
+                        "[HIER] Gruppe %d/%d FEHLER: %s",
+                        gi + 1, _n_groups, _hier_exc,
+                    )
+                except Exception:
+                    pass
+
+            # Fallback: Roh-Text der Gruppe (mit Label)
+            intermediate.append(time_label + "\n" + group_text)
+            try:
+                logger.warning(
+                    "[HIER] Gruppe %d/%d FALLBACK auf Roh-Text "
+                    "(%d Zeichen)",
+                    gi + 1, _n_groups, len(group_text),
+                )
+            except Exception:
+                pass
+            # END PATCH 34e-hier-reduce-v2
+
+        result = "\n\n".join(intermediate)
+        try:
+            logger.warning(
+                "[HIER] combined: %d Chunks, %d -> %d Zeichen "
+                "(intermediate=%d)",
+                n,
+                sum(len(c) for c in cleaned_valid),
+                len(result),
+                len(intermediate),
+            )
+        except Exception:
+            pass
+        return result
+    # END PATCH 34e-hier-reduce
 
     def _summarize_map_reduce(
         self,
@@ -81474,12 +88228,12 @@ class SummarizeDialog(BaseDialog):
 
         log_debug("summarize", "  ➜ %d Chunks für Map‑Reduce vorbereitet", len(chunks))
 
-        MAX_TOTAL_TIME = 600.0
-        MAX_RETRIES = 2
+        MAX_TOTAL_TIME = 1800.0  # PATCH 34e-chunk-retry: war 600.0
+        MAX_RETRIES = 3          # PATCH 34e-chunk-retry: war 2
         RETRY_DELAY_BASE = 0.5
 
         workers = min(self.max_parallel_requests, max(1, len(chunks) // 2))
-        workers = max(1, min(workers, 4))
+        workers = max(1, min(workers, 2))  # PATCH 34e-chunk-retry: war 4
 
         executor = None
         futures = {}
@@ -81526,7 +88280,7 @@ class SummarizeDialog(BaseDialog):
                 self._set_status("❌ Keine Chunks zur Verarbeitung")
                 return None
 
-            TIMEOUT_PER_FUTURE = 60.0
+            TIMEOUT_PER_FUTURE = 180.0  # PATCH 34e-chunk-retry: war 60.0
             total_deadline = time.monotonic() + MAX_TOTAL_TIME
 
             try:
@@ -81557,6 +88311,12 @@ class SummarizeDialog(BaseDialog):
                         )
                     except Exception as exc:
                         self._chunk_error_count += 1
+                        # PATCH 34e-chunk-diag: sichtbar als WARNING
+                        logger.warning(
+                            "[CHUNK-FAIL] idx=%d/%d reason=%s(%s)",
+                            idx + 1, len(chunks),
+                            type(exc).__name__, str(exc)[:200],
+                        )
                         log_debug(
                             "summarize",
                             "  ❌ Chunk %d/%d fehlgeschlagen: %s",
@@ -81564,6 +88324,7 @@ class SummarizeDialog(BaseDialog):
                             len(chunks),
                             exc,
                         )
+                        # END PATCH 34e-chunk-diag
                         if not self._chunk_error_shown:
                             self._chunk_error_shown = True
                             self._safe_after(
@@ -81605,6 +88366,24 @@ class SummarizeDialog(BaseDialog):
             _cleaned_valid = [
                 self._clean_chunk_result(r) for r in valid if r
             ]
+            # PATCH 34e-log-chunk-results: zeigt Inhalt jedes Chunks
+            try:
+                _total_ck = len(self._chunk_results)
+                for _idx_orig, _c_orig in enumerate(self._chunk_results):
+                    if _c_orig is None:
+                        logger.warning(
+                            "[CHUNK-SUMMARY] idx=%d/%d NONE",
+                            _idx_orig + 1, _total_ck,
+                        )
+                    else:
+                        logger.warning(
+                            "[CHUNK-SUMMARY] idx=%d/%d len=%d preview=%r",
+                            _idx_orig + 1, _total_ck,
+                            len(_c_orig), _c_orig[:200],
+                        )
+            except Exception as _e_cs:
+                logger.debug("CHUNK-SUMMARY Fehler: %s", _e_cs)
+            # END PATCH 34e-log-chunk-results
             # # === PATCH F12c: F12 debug log ===
             _style_low = (getattr(self, "style", "") or "").lower()
             _is_verbose = (
@@ -81636,7 +88415,48 @@ class SummarizeDialog(BaseDialog):
                 )
                 return _direct
             # === END PATCH F12b ===
-            combined = "\n\n".join(_cleaned_valid)
+            # PATCH 34e-hier-reduce: hierarchisches Map-Reduce
+            # Statt 9 Chunks direkt zu synthetisieren -> 3er-Gruppen,
+            # jede Gruppe als Zwischen-Summary, dann finale Synthese.
+            # PATCH 34e-content-selection: (4) Aufruf
+            _cs_success = False
+            try:
+                combined = self._content_selection_reduce(
+                    _cleaned_valid, chunks, temp, effective_abort,
+                )
+                _cs_success = True
+            except Exception as _cs_exc:
+                try:
+                    logger.warning(
+                        "[CONTENT-SEL] Fehler: %s - Fallback auf Hierarchie",
+                        _cs_exc,
+                    )
+                except Exception:
+                    pass
+            if not _cs_success:
+                combined = self._hierarchical_reduce(
+                    _cleaned_valid, chunks, temp, effective_abort,
+                )
+            # END PATCH 34e-content-selection
+            # END PATCH 34e-hier-reduce
+            # PATCH 34e-log-combined: Context-Diagnose (kein Verhalten geaendert)
+            try:
+                _est_combined = self._estimate_tokens(combined)
+                _num_ctx_eff = 16384
+                _ratio_eff = (
+                    _est_combined / _num_ctx_eff if _num_ctx_eff > 0 else 0.0
+                )
+                logger.warning(
+                    "[CTX-DIAG] chunks_total=%d valid=%d "
+                    "combined_chars=%d combined_tokens~%d "
+                    "num_ctx=%d ratio=%.2f%s",
+                    len(chunks), len(valid), len(combined),
+                    _est_combined, _num_ctx_eff, _ratio_eff,
+                    " TRUNCATION_ERWARTET" if _ratio_eff > 1.0 else "",
+                )
+            except Exception as _e_diag:
+                logger.debug("CTX-DIAG Fehler: %s", _e_diag)
+            # END PATCH 34e-log-combined
             _before_len = sum(len(r) for r in valid)
             log_debug(
                 "summarize",
@@ -81647,6 +88467,21 @@ class SummarizeDialog(BaseDialog):
             )
             # === END PATCH F11b ===
 
+            # PATCH 34e-cs-fix2-B: Sprach-Diagnose
+            try:
+                logger.warning(
+                    "[LANG-DIAG] self.language=%r self.style=%r "
+                    "lang_upper=%r",
+                    getattr(self, "language", "?"),
+                    getattr(self, "style", "?"),
+                    (
+                        getattr(self, "language", "") or ""
+                    ).strip().upper()[:40],
+                )
+            except Exception:
+                pass
+            # PATCH P6-P2u-7: Synthese-Phase sichtbar machen
+            self._set_status("🔄 Synthese läuft – Chunks werden zusammengeführt…")
             synthesis_prompt = self._get_synthesis_prompt()
             max_synthesis_tokens = limit - self._estimate_tokens(synthesis_prompt) - 500
             if max_synthesis_tokens <= 0:
@@ -81718,6 +88553,45 @@ class SummarizeDialog(BaseDialog):
                 except Exception as _dump_exc:
                     log_debug("summarize", f"[F8-DUMP] Fehler: {_dump_exc}")
             # === END PATCH F8 ===
+            # P9-P1-2a: Synthese-Groessen-Diagnose (kein Verhalten geaendert)
+            try:
+                _p9_est_prompt = self._estimate_tokens(synthesis_prompt)
+                _p9_est_comb = self._estimate_tokens(truncated_combined)
+                _p9_registry = self._get_model_context_limit()
+                self._p9_last_est_prompt = _p9_est_prompt
+                self._p9_last_est_comb = _p9_est_comb
+                logger.warning(
+                    "[SYNTH] prompt_chars=%d combined_chars=%d "
+                    "est_prompt_tokens~%d est_combined_tokens~%d "
+                    "est_total~%d registry_limit=%d",
+                    len(synthesis_prompt), len(truncated_combined),
+                    _p9_est_prompt, _p9_est_comb,
+                    _p9_est_prompt + _p9_est_comb + 2048,
+                    _p9_registry,
+                )
+            except Exception as _p9_exc:
+                logger.warning("[SYNTH] Diagnose-Fehler: %s", _p9_exc)
+            # END P9-P1-2a
+            # P9-P2-2: num_ctx aus Registry statt default_options (16384)
+            try:
+                _p9_ctx_reg = self._get_model_context_limit()
+                _p9_ctx = min(max(_p9_ctx_reg, 16384), 65536)
+                _opts_cls = getattr(self, "GenerateOptions", None)
+                _p9_synth_opts = None
+                if _opts_cls is not None:
+                    # P9-P2-8: num_predict 2048 -> 4096 (Koreanisch ~2,5 Tok/Zeichen)
+                    _p9_synth_opts = _opts_cls(
+                        temperature=temp, num_predict=4096,
+                        num_ctx=_p9_ctx,
+                    )
+                logger.warning(
+                    "[CTX] Synthese num_ctx=%d (Registry=%d)",
+                    _p9_ctx, _p9_ctx_reg,
+                )
+            except Exception as _p9c:
+                _p9_synth_opts = None
+                logger.warning("[CTX] num_ctx-Fehler: %s", _p9c)
+            # END P9-P2-2
             try:
                 result = self._summarize_chunk(
                     truncated_combined,
@@ -81725,6 +88599,7 @@ class SummarizeDialog(BaseDialog):
                     temp,
                     chunk_callback=chunk_callback,
                     abort_event=effective_abort,
+                    options_override=_p9_synth_opts,
                 )
             except Exception as synth_exc:
                 log_debug("summarize", "  ❌ Synthese fehlgeschlagen: %s", synth_exc)
@@ -81754,6 +88629,195 @@ class SummarizeDialog(BaseDialog):
                 except Exception as _dump2_exc:
                     log_debug("summarize", f"[F8-DUMP] Output-Fehler: {_dump2_exc}")
             # === END PATCH F8b ===
+            # P9-P1-2a: Status-Callback nach Synthese
+            try:
+                logger.warning(
+                    "[SYNTH] fertig: output_chars=%d elapsed=%.1fs",
+                    len(result) if result else 0,
+                    time.perf_counter() - start_total,
+                )
+                # P11-P0c-B: Synthese-Invarianten + Baseline-Snapshot
+                try:
+                    _p11c_out_len = len(result) if result else 0
+                    if _p11c_out_len == 0:
+                        _run_log_event(
+                            "invariant.violated",
+                            name="synth.output_present",
+                        )
+                    # P11-P0f-V1: Baseline-Drift-Erkennung
+                    # Vergleicht aktuellen output_chars mit dem letzten
+                    # verfuegbaren baseline.json (vorheriger Run).
+                    # Drift > 30% -> invariant.violated (echter Alarm).
+                    try:
+                        import json as _p11f_json
+                        _p11f_runs_dir = os.path.dirname(_run_log_dir())
+                        _p11f_current = os.path.basename(_run_log_dir())
+                        _p11f_siblings = sorted(
+                            [
+                                d for d in os.listdir(_p11f_runs_dir)
+                                if os.path.isdir(
+                                    os.path.join(_p11f_runs_dir, d)
+                                )
+                            ],
+                            reverse=True,
+                        )
+                        _p11f_prev_candidates = [
+                            d for d in _p11f_siblings
+                            if d != _p11f_current
+                        ]
+                        # P11-P0f-V4: erstes Vorgaenger-Verzeichnis MIT
+                        # baseline.json nehmen — nicht einfach das naechste
+                        # (kann GUI-Test ohne Summary sein).
+                        _p11f_prev = None
+                        _p11f_prev_baseline = None
+                        for _p11f_cand in _p11f_prev_candidates:
+                            _p11f_cand_baseline = os.path.join(
+                                _p11f_runs_dir,
+                                _p11f_cand,
+                                "baseline.json",
+                            )
+                            if os.path.exists(_p11f_cand_baseline):
+                                _p11f_prev = [_p11f_cand]
+                                _p11f_prev_baseline = _p11f_cand_baseline
+                                break
+                        if _p11f_prev:
+                            if os.path.exists(_p11f_prev_baseline):
+                                # END P11-P0f-V4
+                                with open(
+                                    _p11f_prev_baseline, encoding="utf-8"
+                                ) as _p11f_f:
+                                    _p11f_data = _p11f_json.load(_p11f_f)
+                                _p11f_prev_out = int(
+                                    _p11f_data.get("output_chars", 0) or 0
+                                )
+                                if _p11f_prev_out > 0 and _p11c_out_len > 0:
+                                    # P11-P0f-V3: Kontext-Check vor Drift
+                                    # Modell-, Style- oder Sprachwechsel = gewollt,
+                                    # kein Regressions-Alarm. Sonst Rauschen.
+                                    _p11f_ctx_prev = {
+                                        "model": str(
+                                            _p11f_data.get("model", "") or ""
+                                        ).strip(),
+                                        "style": str(
+                                            _p11f_data.get("style", "") or ""
+                                        ).strip(),
+                                        "language": str(
+                                            _p11f_data.get("language", "") or ""
+                                        ).strip(),
+                                    }
+                                    _p11f_ctx_curr = {
+                                        "model": str(
+                                            getattr(self, "model", "") or ""
+                                        ).strip(),
+                                        "style": str(
+                                            getattr(self, "style", "") or ""
+                                        ).strip(),
+                                        "language": str(
+                                            getattr(self, "language", "") or ""
+                                        ).strip(),
+                                    }
+                                    _p11f_ctx_match = (
+                                        _p11f_ctx_prev == _p11f_ctx_curr
+                                    )
+                                    if not _p11f_ctx_match:
+                                        _p11f_changed = [
+                                            k for k in _p11f_ctx_prev
+                                            if (
+                                                _p11f_ctx_prev[k]
+                                                != _p11f_ctx_curr[k]
+                                            )
+                                        ]
+                                        _run_log_event(
+                                            "baseline.skipped",
+                                            reason="context_changed",
+                                            changed_fields=_p11f_changed,
+                                            prev_context=_p11f_ctx_prev,
+                                            curr_context=_p11f_ctx_curr,
+                                            prev_run=_p11f_prev[0],
+                                        )
+                                    else:
+                                        _p11f_drift = abs(
+                                            _p11c_out_len - _p11f_prev_out
+                                        ) / _p11f_prev_out
+                                        _run_log_event(
+                                            "baseline.compare",
+                                            prev_output_chars=_p11f_prev_out,
+                                            curr_output_chars=_p11c_out_len,
+                                            drift_ratio=round(_p11f_drift, 3),
+                                            prev_run=_p11f_prev[0],
+                                        )
+                                        if _p11f_drift > 0.30:
+                                            _run_log_event(
+                                                "invariant.violated",
+                                                name="baseline.output_drift",
+                                                drift_ratio=round(
+                                                    _p11f_drift, 3
+                                                ),
+                                                prev=_p11f_prev_out,
+                                                curr=_p11c_out_len,
+                                                threshold=0.30,
+                                            )
+                                    # END P11-P0f-V3
+                    except Exception:
+                        pass
+                    # END P11-P0f-V1
+                    _run_log_event(
+                        "synth.output",
+                        output_chars=_p11c_out_len,
+                        elapsed_s=round(
+                            time.perf_counter() - start_total, 1
+                        ),
+                    )
+                    # Baseline-Snapshot (P11-P0f-Basis)
+                    try:
+                        import shutil as _p11c_sh
+                        _p11c_last_run = os.path.expanduser(
+                            "~/.local/share/dragonwhisperer/last_run.json"
+                        )
+                        if os.path.exists(_p11c_last_run):
+                            _p11c_baseline = os.path.join(
+                                _run_log_dir(), "baseline.json"
+                            )
+                            _p11c_sh.copy2(_p11c_last_run, _p11c_baseline)
+                            _run_log_event(
+                                "baseline.snapshot",
+                                path=_p11c_baseline,
+                                output_chars=_p11c_out_len,
+                            )
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+                # END P11-P0c-B-synth
+                self._set_status("\u2705 Zusammenfassung fertig")
+                # P9-P3-1c: Diagnose schreiben
+                try:
+                    _p9_stats = getattr(self, "_p9_last_stats", {}) or {}
+                    _p9_diag = {
+                        "model": getattr(self, "model", "?"),
+                        "language": getattr(self, "language", "?"),
+                        "style": getattr(self, "style", "?"),
+                        "chunks": _p9_stats.get("chunks", 0),
+                        "atoms_total": _p9_stats.get("atoms_total", 0),
+                        "atoms_selected": _p9_stats.get("atoms_selected", 0),
+                        "topics": _p9_stats.get("topics", []),
+                        "subs_merged": getattr(
+                            self, "_p10_last_merge", {},
+                        ),
+                        "untagged": _p9_stats.get("untagged", 0),
+                        "combined_chars": _p9_stats.get("combined_chars", 0),
+                        "output_chars": len(result) if result else 0,
+                        "est_prompt_tokens": getattr(self, "_p9_last_est_prompt", 0),
+                        "est_combined_tokens": getattr(self, "_p9_last_est_comb", 0),
+                        "registry_limit": getattr(self, "_p9_last_est_prompt", 0) * 0 + self._get_model_context_limit(),
+                        "elapsed_s": round(time.perf_counter() - start_total, 1),
+                    }
+                    self._p9_write_run_diagnostics(_p9_diag)
+                except Exception as _p9de:
+                    logger.warning("[DIAG] Fehler: %s", _p9de)
+            except Exception as _p9s_exc:
+                logger.warning("[SYNTH] Status-Fehler: %s", _p9s_exc)
+            # END P9-P1-2a
             # === PATCH F13g-c: cjk filter auf finalen Output ===
             # Sicherheitsnetz: auch im Synthese-Output CJK filtern
             if result:
@@ -81762,10 +88826,11 @@ class SummarizeDialog(BaseDialog):
             elapsed = time.perf_counter() - start_total
             log_debug(
                 "summarize",
-                "  ✅ Synthese abgeschlossen in %.2fs – Ergebnislänge=%d",
+                "  ✅ Map-Reduce abgeschlossen (Gesamt) in %.2fs – Ergebnislänge=%d",
                 elapsed,
                 len(result) if result else 0,
             )
+            self._set_status("✅ Synthese abgeschlossen")
             return result
 
         except Exception as exc:
@@ -81864,12 +88929,20 @@ class SummarizeDialog(BaseDialog):
         else:
             raw = raw.strip()
         if for_synthesis:
-            # Schneide ab dem ersten 'REGELN:'-Block (Style hat
-            # eigene Regeln — die Synthese nutzt ihre eigenen).
-            import re as _re
-            _m = _re.search(r"\nREGELN:\s*\n", raw)
-            if _m:
-                raw = raw[:_m.start()].rstrip()
+            # PATCH 34e-b: REGELN-Block nur bei kompakten Styles abschneiden.
+            # Die "Ausführlich · ..."-Styles enthalten ihre Laengen- und
+            # Detail-Regeln IM REGELN-Block — Abschneiden macht sie kurz.
+            _style_low = (getattr(self, "style", "") or "").lower()
+            _is_verbose = (
+                "ausf\u00fchrlich" in _style_low
+                or "ausfuhrlich" in _style_low
+                or "detailliert" in _style_low
+            )
+            if not _is_verbose:
+                import re as _re
+                _m = _re.search(r"\nREGELN:\s*\n", raw)
+                if _m:
+                    raw = raw[:_m.start()].rstrip()
         return raw
     # === END PATCH F6a ===
     # === END PATCH F3a ===
@@ -81905,7 +88978,7 @@ class SummarizeDialog(BaseDialog):
             return False
         import re as _re_sy3
         sample = text[:5000]
-        _pat = r"\[\d{1,2}:\d{2}(?::\d{2})?\.\d{3}"
+        _pat = r"\[\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3}"  # PATCH 34e-ts-format-fix
         matches = _re_sy3.findall(_pat, sample)
         return len(matches) >= 2
 
@@ -81915,6 +88988,20 @@ class SummarizeDialog(BaseDialog):
         import re as _re
         lang = self.language
         _chapters_enabled = self._read_chapters_enabled()
+        # P9-P2-3b: Inhaltswiedergabe definiert eigene Struktur —
+        # Kapitel-Block mit Zeitstempel-Zwang wuerde sie ueberschreiben.
+        _p9_style_low = (getattr(self, "style", "") or "")
+        if ("Inhaltswiedergabe" in _p9_style_low
+                or "Thematisch" in _p9_style_low):
+            _chapters_enabled = False
+            try:
+                logger.warning(
+                    "[CHAP] deaktiviert fuer Style=%r (Inhaltswiedergabe)",
+                    getattr(self, "style", "?"),
+                )
+            except Exception:
+                pass
+        # END P9-P2-3b
         _txt = getattr(self, "text", "") or ""
         try:
             logger.info(
@@ -81927,27 +89014,41 @@ class SummarizeDialog(BaseDialog):
         # PATCH SY3: adaptive Kapitel-Struktur je nach Datenlage
         _has_vt_sy3 = self._has_video_time(_txt)
         try:
-            logger.info(
+            logger.warning(
                 "[SY3] Kapitel-Modus: %s",
                 "VIDEO_TIME" if _has_vt_sy3 else "TITLE_ONLY",
-            )
+            )  # PATCH 34e-sy3-visible
         except Exception:
             pass
         if _chapters_enabled and _has_vt_sy3:
+            # P9-P2-3c: Zeitstempel-Format -> Titel-Format
             _chapters_de = (
                 "KAPITEL-STRUKTUR:\n"
                 "\u2022 Gliedere in 3\u20136 Kapitel.\n"
-                "\u2022 Format pro Kapitel: **MM:SS \u2013 MM:SS | Titel**\n"
-                "\u2022 Nutze Zeitmarken [MM:SS] aus dem Material.\n"
+                "\u2022 Format pro Kapitel: **Titel** (ohne Zeitangabe!)\n"
+                "\u2022 \u26a0\ufe0f KEINE Zeitstempel ([MM:SS], [HH:MM:SS]) "
+                "in der Ausgabe.\n"
                 "\u2022 Leerzeile zwischen Kapiteln, chronologisch.\n\n"
             )
             # PATCH SY3-FIX: _chapters_en ergaenzt
+            # P9-P2-3c
             _chapters_en = (
                 "CHAPTER STRUCTURE:\n"
                 "\u2022 Structure into 3\u20136 chapters.\n"
-                "\u2022 Format per chapter: **MM:SS \u2013 MM:SS | Title**\n"
-                "\u2022 Use timestamps [MM:SS] from the material.\n"
+                "\u2022 Format per chapter: **Title** (no time spec!)\n"
+                "\u2022 \u26a0\ufe0f NO timestamps ([MM:SS], [HH:MM:SS]) "
+                "in the output.\n"
                 "\u2022 Blank line between chapters, chronological.\n\n"
+            )
+            # PATCH 34e-chapters-ko: Korean version (VIDEO_TIME)
+            # P9-P2-3c: 시간 형식 -> 제목 형식
+            _chapters_ko = (
+                "\ucc45\ud130 \uad6c\uc870:\n"
+                "\u2022 3\u20136\uac1c\uc758 \ucc45\ud130\ub85c \uad6c\uc131\ud558\uc138\uc694.\n"
+                "\u2022 \uac01 \ucc45\ud130 \ud615\uc2dd: **\uc81c\ubaa9** (\uc2dc\uac04 \uc5c6\uc774!)\n"
+                "\u2022 \u26a0\ufe0f \ucd9c\ub825\uc5d0 \uc2dc\uac04 \ud45c\uc2dc "
+                "([MM:SS], [HH:MM:SS]) \uae08\uc9c0.\n"
+                "\u2022 \ucc45\ud130 \uc0ac\uc774\uc5d0 \ube48 \uc904, \uc2dc\uac04 \uc21c\uc11c\ub300\ub85c.\n\n"
             )
         elif _chapters_enabled:
             _chapters_de = (
@@ -81969,10 +89070,21 @@ class SummarizeDialog(BaseDialog):
                 "  **Short Title**\n"
                 "\u2022 Blank line between chapters, chronological.\n\n"
             )
+            # PATCH 34e-chapters-ko: Korean version (TITLE_ONLY)
+            _chapters_ko = (
+                "\ucc45\ud130 \uad6c\uc870:\n"
+                "\u2022 3\u20136\uac1c\uc758 \ucc45\ud130\ub85c \uad6c\uc131\ud558\uc138\uc694.\n"
+                "\u2022 \uc911\uc694: \uc790\ub8cc\uc5d0 \uc0ac\uc6a9\ud560 \uc218 \uc788\ub294 \uc601\uc0c1 \uc2dc\uac04 \ud45c\uc2dc\uac00 \uc5c6\uc2b5\ub2c8\ub2e4. \uc2dc\uac04\uc744 \uc9c0\uc5b4\ub0b4\uc9c0 \ub9c8\uc138\uc694.\n"
+                "\u2022 \uac01 \ucc45\ud130\ub294 \uc81c\ubaa9\ub9cc\uc73c\ub85c \uc2dc\uc791\ud558\uc138\uc694:\n"
+                "  **\uac04\ub2e8\ud55c \uc81c\ubaa9**\n"
+                "\u2022 \ucc45\ud130 \uc0ac\uc774\uc5d0 \ube48 \uc904, \uc2dc\uac04 \uc21c\uc11c\ub300\ub85c.\n\n"
+            )
         else:
             _chapters_de = ""
             # PATCH SY3-FIX: _chapters_en ergaenzt (disabled)
             _chapters_en = ""
+            # PATCH 34e-chapters-ko: disabled
+            _chapters_ko = ""
         _task_de = (
             "Kombiniere die folgenden Teilzusammenfassungen zu EINER "
             "vollstaendigen Gesamtzusammenfassung auf Deutsch.\n"
@@ -81999,10 +89111,14 @@ class SummarizeDialog(BaseDialog):
             "\u2022 Bei Detail-Ueberschneidungen zwischen Teilen: fuehre die "
             "Erklaerung EINMAL in der vollstaendigsten Form zusammen. "
             "Kein Meta-Verweis.\n"
-            "\u2022 Eigennamen in Originalsprache mit Uebersetzung in Klammern, "
-            "z.B. 'Ttukseom (ttukseom)'.\n"
+            # PATCH PROMPT-NEUTRALIZE-LONGTEXT: konkretes Beispiel entfernt
+            "\u2022 Eigennamen in Originalsprache mit Uebersetzung in Klammern. "
+            "Format-Vorlage: 'Name (Uebersetzung)'. Nur Namen aus dem Transkript.\n"
             "\u2022 Keine Spekulationswoerter ('vermutlich', 'koennte', "
             "'moeglicherweise'). Nur was in den Teilzusammenfassungen steht.\n"
+            # PATCH 34e-rules-de: 75%-Mindestlaenge (DE)
+            "\u2022 Mindestlaenge: 75% der Eingabe. Kuerze nur bei echter "
+            "Redundanz \u2014 nicht bei Detailtiefe.\n"
             "\u2022 Keine Vorrede \u2014 direkt die Saetze.\n\n"
         )
         _rules_en = (
@@ -82030,8 +89146,7 @@ class SummarizeDialog(BaseDialog):
                 "vor allen Style-Vorgaben zur Gliederung.\n\n"
             ) if _chapters_enabled else ""
             _remind_de = (
-                "\u26a0\ufe0f ERINNERUNG: Beginne jeden Kapitelabschnitt mit "
-                "**MM:SS \u2013 MM:SS | Titel**.\n\n"
+                "\u26a0\ufe0f ERINNERUNG: KEINE Zeitstempel in Kapitel-\u00dcberschriften.\n\n"
             ) if _chapters_enabled else ""
             return (
                 _task_de + "\n\n"
@@ -82049,8 +89164,7 @@ class SummarizeDialog(BaseDialog):
                 "style instructions.\n\n"
             ) if _chapters_enabled else ""
             _remind_en = (
-                "\u26a0\ufe0f REMINDER: Begin each chapter with "
-                "**MM:SS \u2013 MM:SS | Title**.\n\n"
+                "\u26a0\ufe0f REMINDER: NO timestamps in chapter headings.\n\n"
             ) if _chapters_enabled else ""
             return (
                 _task_en + "\n\n"
@@ -82060,6 +89174,86 @@ class SummarizeDialog(BaseDialog):
                 + _remind_en
                 + _rules_en
             )
+        # PATCH 34e-korean: eigener Koreanisch-Zweig
+        # (vorher fiel Koreanisch in den deutschen else-Branch)
+        if lang in ("Koreanisch", "Korean", "\ud55c\uad6d\uc5b4"):
+            _style_block = self._get_style_instructions(for_synthesis=True)
+            _style_prefix = (_style_block + "\n\n") if _style_block else ""
+            _warn_ko = (
+                "\u26a0\ufe0f \uc378\ud37c \uad6c\uc870\ub294 "
+                "\ubaa8\ub4e0 \uc2a4\ud0c0\uc77c \uc9c0\uce68\ubcf4\ub2e4 "
+                "\uc6b0\uc120\ud569\ub2c8\ub2e4.\n\n"
+            ) if _chapters_enabled else ""
+            _remind_ko = (
+                "\u26a0\ufe0f \uc54c\ub9bc: \uc378\ud37c \uc81c\ubaa9\uc5d0 \uc2dc\uac04 \ud45c\uc2dc \uae08\uc9c0.\n\n"
+            ) if _chapters_enabled else ""
+            # PATCH 34e-task-ko: Anti-Recency + 75% + keine Kompression
+            _task_ko = (
+                "\ub2e4\uc74c\uc740 \ube44\ub514\uc624 \ud074\ub9bd\uc758 "
+                "\ubd80\ubd84 \uc694\uc57d\ub4e4\uc785\ub2c8\ub2e4. "
+                "\ubaa8\ub4e0 \ubd80\ubd84 \uc694\uc57d\uc744 "
+                "\ud558\ub098\uc758 \uc644\uc804\ud55c \ud55c\uad6d\uc5b4 "
+                "\uc804\uccb4 \uc694\uc57d\uc73c\ub85c \uacb0\ud569\ud558\uc138\uc694.\n"
+                "\u26a0\ufe0f \uc911\uc694: \uc555\ucd95\ud558\uc9c0 \ub9c8\uc138\uc694. "
+                "\ubaa8\ub4e0 \ubd80\ubd84\uc758 \ubaa8\ub4e0 \uc138\ubd80 \uc0ac\ud56d, "
+                "\uc22b\uc790, \uc774\ub984, \uac00\uaca9\uc744 \uc720\uc9c0\ud558\uc138\uc694. "
+                "\ucd9c\ub825\uc740 \uc785\ub825 \uae38\uc774\uc758 \ucd5c\uc18c 75%\uc5ec\uc57c \ud569\ub2c8\ub2e4.\n"
+                "\u26a0\ufe0f \ubc18\ub4dc\uc2dc \uccab \ubc88\uc9f8 \ubd80\ubd84\ubd80\ud130 "
+                "\ub9c8\uc9c0\ub9c9 \ubd80\ubd84\uae4c\uc9c0 \uc21c\uc11c\ub300\ub85c "
+                "\ub2e4\ub8e8\uc138\uc694. \uc5b4\ub5a4 \ubd80\ubd84\ub3c4 "
+                "\uc0dd\ub7b5\ud558\uc9c0 \ub9c8\uc138\uc694.\n"
+                # PATCH 34e-hier-reduce-v2: Teil-Label-Hinweis
+                # P11-P2c: Labels enthalten KEINE Zeitstempel. Der alte
+                # Text behauptete "[TEIL X/Y | HH:MM – HH:MM]" und wies
+                # das LLM an, diese Zeiten zu übernehmen. Da der Input
+                # keine Zeiten enthält, erfand das LLM Zeitstempel
+                # (z.B. [11:03 – 12:04] für einen 12-Min-VOD). Anweisung
+                # an tatsächliches Input-Format angepasst — konsistent mit
+                # _rules_ko ("keine Zeitstempel im Output").
+                # P11-P2c-V2: Label ist NUR Input-Trennung, nicht Output.
+                "\u26a0\ufe0f \uc785\ub825\uc758 \uac01 \ud14c\uc774\ub294 "
+                "[TEIL X/Y] \ub77c\ubca8\ub85c \uc2dc\uc791\ud569\ub2c8\ub2e4. "
+                "\uc774 \ub77c\ubca8\uc740 \uc785\ub825 \uad6c\ubd84\uc6a9\uc774\uba70 "
+                "\ucd9c\ub825\uc5d0 \ud3ec\ud568\ud558\uc9c0 \ub9c8\uc138\uc694. "
+                "\uc2dc\uac04 \ud45c\uc2dc\ub294 \uc0dd\uc131\ud558\uc9c0 \ub9c8\uc138\uc694.\n\n"
+                # END P11-P2c
+            )
+            _rules_ko = (
+                "\uaddc\uce59:\n"
+                "\u2022 \ub2a5\ub3d9\uc801\uc774\uace0 "
+                "\uad6c\uccb4\uc801\uc778 \ubb38\uc7a5. "
+                "Markdown \ud615\uc2dd \uc720\uc9c0. "
+                "\u26a0\ufe0f \ucd9c\ub825\uc5d0 \uc2dc\uac04 "
+                "\ud45c\uc2dc([MM:SS], [HH:MM:SS]), [TEIL X/Y], "
+                "[THEMA: ...] \ub610\ub294 \uad04\ud638 \ud615\uc2dd\uc758 "
+                "(TEIL X/Y | MM:SS \u2013 MM:SS) \ub9c8\ucee4 "
+                "\uc0ac\uc6a9 \uae08\uc9c0.\n"
+                "\u2022 \ucd5c\uc18c \uae38\uc774: \uc785\ub825\uc758 75%.\n"
+                "\u2022 \uae08\uc9c0: '\ud654\uc790\ub294...', "
+                "'\ube44\ub514\uc624\ub294...', "
+                "'\uc791\uc131\uc790\ub294...', "
+                "'\uc774 \ud074\ub9bd\uc5d0\uc11c...', "
+                "'\uc55e\uc11c \uc5b8\uae09\ud55c \ub300\ub85c'.\n"
+                "\u2022 \uace0\uc720\uba85\uc0ac\ub294 \uc6d0\uc5b4\ub85c, "
+                "\ubc88\uc5ed\uc740 \uad04\ud638 \uc548\uc5d0.\n"
+                "\u2022 \ucd94\uc815 \uae08\uc9c0. "
+                "\uc804\uc0ac\ubcf8\uc5d0 \uc788\ub294 \ub0b4\uc6a9\ub9cc.\n"
+                # P11-P2c-V2: Typo 서로없이 → 서론없이 ("ohne Einleitung")
+                "\u2022 \uc11c\ub860\uc5c6\uc774 \ubc14\ub85c "
+                "\ubb38\uc7a5\uc73c\ub85c \uc2dc\uc791.\n\n"
+                # END P11-P2c-V2
+            )
+            # Hinweis: _chapters_de ist sprachlich deutsch — Kapitel-
+            # Struktur wird spaeter mit 34e-chapters-ko uebersetzt.
+            return (
+                _task_ko + "\n\n"
+                + _chapters_ko + _warn_ko  # PATCH 34e-korean-use-ko
+                + _style_prefix
+                + _remind_ko
+                + _rules_ko
+            )
+        # END PATCH 34e-korean
+
         _style_block = self._get_style_instructions(for_synthesis=True)
         _style_prefix = (_style_block + "\n\n") if _style_block else ""
         # PATCH G-min-v2: Kapitel-Block nach vorne + Wiederholung
@@ -82192,7 +89386,13 @@ class SummarizeDialog(BaseDialog):
                 if i == 0:
                     base_prompt = prompt
                     if self.use_title_context and self.stream_title:
-                        base_prompt = f"Titel: {self.stream_title}\n\n{base_prompt}"
+                        # PATCH TITLE-AS-CONTEXT (chunk)
+                        base_prompt = (
+                            "[TITEL — nur Orientierung, NICHT als Inhalt verwenden]\n"
+                            f"Titel: {self.stream_title}\n"
+                            "[ENDE TITEL — Zusammenfassung basiert nur auf dem TRANSKRIPT]\n\n"
+                            f"{base_prompt}"
+                        )
                     chunk_prompt = (
                         f"{base_prompt}\n\nText:\n{chunk}\n\nZusammenfassung:"
                     )
@@ -82362,6 +89562,12 @@ class SummarizeDialog(BaseDialog):
 
     def _set_status(self, text: str, is_error: bool = False) -> None:
         """Setzt den Status-Label im Hauptthread (threadsicher)."""
+        # PATCH P6-P2u-7c: Status-Wechsel loggen (Diagnose)
+        if DEBUG_LEVEL >= 3:
+            try:
+                log_debug("status", "set_status: %s", text)
+            except Exception:
+                pass
         if not self._is_dialog_alive():
             return
 
@@ -82408,15 +89614,17 @@ class SummarizeDialog(BaseDialog):
                     self.progress_var.set(nxt)
                 except Exception:
                     pass
-            self._progress_pump_id = self.root.after(100, _tick)
-        self._progress_pump_id = self.root.after(100, _tick)
+            # PATCH P8-P1-3: SummarizeDialog hat kein self.root, nutze self.dialog
+            self._progress_pump_id = self.dialog.after(100, _tick)
+        self._progress_pump_id = self.dialog.after(100, _tick)
 
     def _progress_pump_stop(self) -> None:
         """PATCH U3: Stoppt den Progress-Pump."""
         pid = getattr(self, "_progress_pump_id", None)
         if pid is not None:
             try:
-                self.root.after_cancel(pid)
+                # PATCH P8-P1-3: SummarizeDialog hat kein self.root, nutze self.dialog
+                self.dialog.after_cancel(pid)
             except Exception:
                 pass
             self._progress_pump_id = None
@@ -82901,6 +90109,80 @@ class SummarizeDialog(BaseDialog):
             )
             logger.warning("_finalize_summary: result is empty or invalid")
             return
+
+        # PATCH 34c-TS: Zeitstempel-Validation gegen echte Segment-Grenzen.
+        # Nur Logging (WARNING bei Ueberschreitung), keine harte Korrektur.
+        try:
+            _ap = getattr(self.gui, "audio_processor", None)
+            if _ap is not None:
+                _timed = []
+                _lock = getattr(_ap, "_subtitle_lock", None)
+                if _lock is not None:
+                    with _lock:
+                        _timed = list(
+                            getattr(_ap, "_timed_transcriptions", []) or []
+                        )
+                        if not _timed:
+                            _timed = list(
+                                getattr(
+                                    _ap,
+                                    "_last_session_transcriptions",
+                                    [],
+                                )
+                                or []
+                            )
+                else:
+                    _timed = list(
+                        getattr(_ap, "_timed_transcriptions", []) or []
+                    )
+                    if not _timed:
+                        _timed = list(
+                            getattr(_ap, "_last_session_transcriptions", [])
+                            or []
+                        )
+
+                if _timed:
+                    _real_max = 0.0
+                    for _s in _timed:
+                        _e = getattr(_s, "end", None)
+                        if _e is not None and _e > _real_max:
+                            _real_max = _e
+
+                    if _real_max > 0:
+                        import re as _re_ts
+
+                        _ts_pat = _re_ts.compile(
+                            r"(\d{1,2}):(\d{2})\s*[–-]\s*"
+                            r"(\d{1,2}):(\d{2})"
+                        )
+                        _llm_max = 0.0
+                        for _m in _ts_pat.finditer(result):
+                            _h = int(_m.group(3))
+                            _mi = int(_m.group(4))
+                            _sec = _h * 60 + _mi
+                            if _sec > _llm_max:
+                                _llm_max = _sec
+
+                        if _llm_max > _real_max + 30:
+                            logger.warning(
+                                "[SUMMARY-34c-TS] Zeitstempel im LLM-Output "
+                                "(%.0fs) ueberschreiten echte "
+                                "Segment-Endzeit (%.0fs) um %.0fs "
+                                "— LLM-Halluzination vermutet",
+                                _llm_max,
+                                _real_max,
+                                _llm_max - _real_max,
+                            )
+                        elif _llm_max > 0:
+                            logger.info(
+                                "[SUMMARY-34c-TS] Zeitstempel-Check OK: "
+                                "max_LLM=%.0fs, max_real=%.0fs",
+                                _llm_max,
+                                _real_max,
+                            )
+        except Exception as _e_ts:
+            logger.debug("[SUMMARY-34c-TS] Validation: %s", _e_ts)
+        # END PATCH 34c-TS
 
         try:
             self._set_full_summary(result)
@@ -83559,7 +90841,7 @@ class SummarizeDialog(BaseDialog):
         """Aktualisiert die Modell-Combobox."""
         if not hasattr(self, "model_combo"):
             return
-        self.model_combo["values"] = models
+        self.model_combo["values"] = sorted(models)  # PATCH P6-P2s-2c
         # FIX: User-Wahl NICHT still überschreiben. Wenn `self.model`
         # nicht in der Liste steht, bleibt die Combobox trotzdem bei
         # diesem Wert — und Stufe B zeigt die Warnung darunter an.
@@ -83607,6 +90889,345 @@ class SummarizeDialog(BaseDialog):
                     pass
         self._safe_after(0, _do)
 
+    def _show_model_choice_dialog(
+        self,
+        preferred: str,
+        resolved: str | None,
+        available: list[str],
+        reason: str = "",
+    ) -> bool:
+        """P11-P1: Auswahl-Dialog wenn gewaehltes Modell fehlt.
+
+        Returns True wenn Dialog den Fall behandelt hat (Auswahl uebernommen
+        oder Ollama-Befehl gezeigt), False fuer Fallback auf alte Warnung.
+        """
+        if not available:
+            return False
+        try:
+            import tkinter as tk
+        except Exception:
+            return False
+
+        _candidates: list[str] = []
+        try:
+            for _cand in _SUMMARIZE_MODEL_PRIORITY:
+                if _cand in available and _cand not in _candidates:
+                    _candidates.append(_cand)
+                if len(_candidates) >= 3:
+                    break
+            if len(_candidates) < 3:
+                for _cand in available:
+                    if _cand not in _candidates:
+                        _candidates.append(_cand)
+                    if len(_candidates) >= 3:
+                        break
+        except Exception:
+            return False
+        _candidates = _candidates[:3]
+        if not _candidates:
+            return False
+
+        try:
+            _parent = getattr(self, "dialog", None) or getattr(self, "gui", None) or self
+            _tk_parent = _resolve_parent_tk(_parent)
+            _theme = _resolve_dialog_theme(_parent)
+        except Exception:
+            return False
+
+        if _theme is not None:
+            _bg = getattr(_theme, "BG_SECONDARY", "#2b2b2b")
+            _fg = getattr(_theme, "TEXT_PRIMARY", "#e0e0e0")
+            _bg_tert = getattr(_theme, "BG_TERTIARY", "#3a3a3a")
+            _warn_fg = getattr(_theme, "WARNING", "#f0a500")
+        else:
+            _bg, _fg, _bg_tert, _warn_fg = "#2b2b2b", "#e0e0e0", "#3a3a3a", "#f0a500"
+        _font_main = ("Segoe UI", 10)
+        _font_head = ("Segoe UI", 11, "bold")
+
+        _vram = None
+        try:
+            _vram = _get_vram_status()
+        except Exception:
+            pass
+
+        try:
+            _top = tk.Toplevel(_tk_parent)
+            _top.title("Modell auswaehlen (P11-P1)")
+            _top.geometry("680x360")
+            _top.configure(bg=_bg)
+            try:
+                _top.transient(_tk_parent)
+            except Exception:
+                pass
+        except Exception:
+            return False
+
+        _selected = tk.StringVar(
+            value=resolved if resolved in _candidates else _candidates[0]
+        )
+        _result = {"action": "abort", "choice": None}
+
+        tk.Label(
+            _top,
+            text=f"Modell '{preferred}' ist nicht installiert",
+            bg=_bg, fg=_warn_fg, font=_font_head, anchor="w",
+        ).pack(fill="x", padx=15, pady=(14, 4))
+        tk.Label(
+            _top,
+            text=f"Grund: {reason or 'nicht verfuegbar'}",
+            bg=_bg, fg=_fg, font=_font_main, anchor="w",
+        ).pack(fill="x", padx=15, pady=(0, 6))
+        if _vram:
+            tk.Label(
+                _top,
+                text=(
+                    f"VRAM jetzt: {_vram['used_gb']:.1f} / "
+                    f"{_vram['total_gb']:.1f} GB "
+                    f"(frei: {_vram['free_gb']:.1f} GB)"
+                ),
+                bg=_bg, fg=_fg, font=_font_main, anchor="w",
+            ).pack(fill="x", padx=15, pady=(0, 10))
+
+        _frame = tk.Frame(_top, bg=_bg)
+        _frame.pack(fill="both", expand=True, padx=15, pady=(0, 10))
+
+        for _cand in _candidates:
+            try:
+                _meta = _get_model_metadata(_cand) or {}
+            except Exception:
+                _meta = {}
+            _vram_gb = float(_meta.get("vram_estimate_gb", 0) or 0)
+            _tps = _meta.get("measured_tps")
+            _langs = ", ".join(_meta.get("languages", ()) or ()) or "?"
+            _parts = []
+            if _vram_gb > 0:
+                _parts.append(f"~{_vram_gb:.1f} GB VRAM")
+            if _tps:
+                _parts.append(f"{float(_tps):.1f} t/s")
+            _parts.append(f"Sprachen: {_langs}")
+            _info = "  .  ".join(_parts)
+            _row = tk.Frame(_frame, bg=_bg)
+            _row.pack(fill="x", pady=3)
+            tk.Radiobutton(
+                _row, text=_cand, variable=_selected, value=_cand,
+                bg=_bg, fg=_fg, selectcolor=_bg_tert,
+                font=_font_main, anchor="w",
+            ).pack(side="left")
+            tk.Label(
+                _row, text=_info, bg=_bg, fg=_fg,
+                font=_font_main, anchor="e",
+            ).pack(side="right")
+
+        _btn_frame = tk.Frame(_top, bg=_bg)
+        _btn_frame.pack(fill="x", padx=15, pady=(0, 12))
+
+        def _on_apply():
+            _result["action"] = "apply"
+            _result["choice"] = _selected.get()
+            _top.destroy()
+
+        def _on_pull():
+            # P11-P1c: Action "info_shown" statt "pull" -> Info-Dialog danach
+            _result["action"] = "info_shown"
+            _top.destroy()
+
+        def _on_abort():
+            _result["action"] = "abort"
+            _top.destroy()
+
+        _btn_cfg = {
+            "bg": _bg_tert, "fg": _fg, "relief": "flat",
+            "cursor": "hand2", "padx": 12, "pady": 4,
+        }
+        tk.Button(_btn_frame, text="Uebernehmen", command=_on_apply, **_btn_cfg).pack(side="right", padx=(6, 0))
+        tk.Button(_btn_frame, text="Original-Info", command=_on_pull, **_btn_cfg).pack(side="right", padx=(6, 0))
+        tk.Button(_btn_frame, text="Abbrechen", command=_on_abort, **_btn_cfg).pack(side="right")
+
+        try:
+            _top.grab_set()
+        except Exception:
+            pass
+        try:
+            _top.wait_window()
+        except Exception:
+            pass
+
+        if _result["action"] == "apply" and _result["choice"]:
+            _choice = _result["choice"]
+            try:
+                _adv = getattr(getattr(self, "gui", None), "advanced_settings", None)
+                if _adv is not None:
+                    _adv.summarize_model = _choice
+                self.model = _choice
+                if hasattr(self, "model_var"):
+                    self.model_var.set(_choice)
+                self._clear_model_warn()
+                try:
+                    _run_log_event(
+                        "model.choice.override",
+                        old=preferred, new=_choice, reason=reason,
+                    )
+                except Exception:
+                    pass
+            except Exception as _apply_exc:
+                log_debug("summarize", f"Modell-Uebernahme fehlgeschlagen: {_apply_exc}")
+                return False
+            return True
+        if _result["action"] == "info_shown":
+            # P11-P1c-B: resolved mitgeben, damit auto-Fall korrekt behandelt wird
+            try:
+                self._show_pull_info_dialog(preferred, resolved=resolved)
+            except Exception as _p11c_dlg_exc:
+                log_debug("summarize", f"Pull-Info-Dialog fehlgeschlagen: {_p11c_dlg_exc}")
+                # Fallback: alte Warnung
+                self._show_model_warn(
+                    f"Installiere mit: ollama pull {preferred}",
+                    severity="info",
+                )
+            return True
+        return False
+    # END P11-P1-dialog
+
+    def _show_pull_info_dialog(
+        self,
+        model_name: str,
+        resolved: str | None = None,
+    ) -> None:
+        """P11-P1c-B: Info-Dialog mit ollama-pull-Befehl + Kopieren-Button.
+
+        Behandelt auch den Fall model_name='auto':
+        - preferred='auto' -> resolved wird als Ziel-Modell genutzt (falls da)
+        - sonst -> model_name selbst
+
+        Zeigt den Befehl an und bietet Clipboard-Kopie. Kein automatischer
+        Download (User behaelt Kontrolle ueber den Zeitpunkt).
+        """
+        try:
+            import tkinter as tk
+        except Exception:
+            return
+        try:
+            _parent = getattr(self, "dialog", None) or getattr(self, "gui", None) or self
+            _tk_parent = _resolve_parent_tk(_parent)
+            _theme = _resolve_dialog_theme(_parent)
+        except Exception:
+            return
+
+        if _theme is not None:
+            _bg = getattr(_theme, "BG_SECONDARY", "#2b2b2b")
+            _fg = getattr(_theme, "TEXT_PRIMARY", "#e0e0e0")
+            _bg_tert = getattr(_theme, "BG_TERTIARY", "#3a3a3a")
+            _accent = getattr(_theme, "ACCENT", "#58a6ff")
+        else:
+            _bg, _fg, _bg_tert, _accent = "#2b2b2b", "#e0e0e0", "#3a3a3a", "#58a6ff"
+        _font_main = ("Segoe UI", 10)
+        _font_head = ("Segoe UI", 11, "bold")
+        _font_mono = ("Courier New", 11)
+
+        # P11-P1c-B: auto-Fall behandeln
+        _target_model = model_name
+        _is_auto = (model_name or "").strip().lower() == "auto"
+        if _is_auto and resolved:
+            _target_model = resolved
+        _cmd = f"ollama pull {_target_model}"
+
+        try:
+            _top = tk.Toplevel(_tk_parent)
+            _top.title(
+                f"Auto-Modus: {_target_model}" if _is_auto
+                else f"Original-Modell: {model_name}"
+            )
+            _top.geometry("560x240")
+            _top.configure(bg=_bg)
+            try:
+                _top.transient(_tk_parent)
+            except Exception:
+                pass
+        except Exception:
+            return
+
+        if _is_auto:
+            _title_text = (
+                f"Auto-Modus - Empfehlung: {_target_model}"
+                if resolved else "Auto-Modus aktiv"
+            )
+            _hint_text = (
+                "Auto-Modus waehlt automatisch aus. Wenn du das "
+                "empfohlene Modell dauerhaft nutzen willst, kannst du "
+                "es manuell installieren (ist bereits installiert):"
+                if resolved else
+                "Auto-Modus aktiv - kein konkretes Modell zu installieren."
+            )
+        else:
+            _title_text = f"Original-Modell: {model_name}"
+            _hint_text = (
+                "Fuehre diesen Befehl im Terminal aus, um das Modell "
+                "zu installieren:"
+            )
+
+        tk.Label(
+            _top,
+            text=_title_text,
+            bg=_bg, fg=_fg, font=_font_head, anchor="w",
+        ).pack(fill="x", padx=15, pady=(14, 4))
+
+        tk.Label(
+            _top,
+            text=_hint_text,
+            bg=_bg, fg=_fg, font=_font_main, anchor="w",
+            justify="left", wraplength=520,
+        ).pack(fill="x", padx=15, pady=(0, 8))
+
+        _cmd_frame = tk.Frame(_top, bg=_bg_tert)
+        _cmd_frame.pack(fill="x", padx=15, pady=(0, 10))
+        _cmd_var = tk.StringVar(value=_cmd)
+        _cmd_entry = tk.Entry(
+            _cmd_frame, textvariable=_cmd_var, font=_font_mono,
+            bg=_bg_tert, fg=_accent, relief="flat", state="readonly",
+            readonlybackground=_bg_tert,
+        )
+        _cmd_entry.pack(side="left", fill="x", expand=True, padx=8, pady=8)
+
+        _btn_frame = tk.Frame(_top, bg=_bg)
+        _btn_frame.pack(fill="x", padx=15, pady=(0, 12))
+
+        def _on_copy():
+            try:
+                _tk_parent.clipboard_clear()
+                _tk_parent.clipboard_append(_cmd)
+                _tk_parent.update()
+                _copy_btn.config(text="✓ Kopiert")
+                _top.after(
+                    1500,
+                    lambda: _copy_btn.config(text="Kopieren"),
+                )
+            except Exception:
+                pass
+
+        _btn_cfg = {
+            "bg": _bg_tert, "fg": _fg, "relief": "flat",
+            "cursor": "hand2", "padx": 12, "pady": 4,
+        }
+        _copy_btn = tk.Button(
+            _btn_frame, text="Kopieren", command=_on_copy, **_btn_cfg,
+        )
+        _copy_btn.pack(side="left")
+        tk.Button(
+            _btn_frame, text="Schliessen",
+            command=_top.destroy, **_btn_cfg,
+        ).pack(side="right")
+
+        try:
+            _top.grab_set()
+        except Exception:
+            pass
+        try:
+            _top.wait_window()
+        except Exception:
+            pass
+    # END P11-P1c-B
+    # END P11-P1c
+
     def _refresh_model_availability_warning(self, models: list[str]) -> None:
         """Prüft, ob das konfigurierte Modell verfügbar ist, und zeigt Warnung.
 
@@ -83627,9 +91248,112 @@ class SummarizeDialog(BaseDialog):
             )
             return
         if original in models:
+            # PATCH P6-P2r-3: Sprach-Pre-Flight
+            try:
+                _lang_map = {
+                    "Deutsch": "de", "Englisch": "en", "Koreanisch": "ko",
+                    "Chinesisch": "zh", "Japanisch": "ja", "Französisch": "fr",
+                    "Spanisch": "es", "Italienisch": "it", "Russisch": "ru",
+                    "Portugiesisch": "pt", "Arabisch": "ar",
+                }
+                _cur_lang = getattr(self, "language", "") or ""
+                _lang_code = _lang_map.get(_cur_lang)
+                _meta_l = _get_model_metadata(original)
+                _model_langs = _meta_l.get("languages", ())
+                if _lang_code and _model_langs and _lang_code not in _model_langs:
+                    _lang_names = {
+                        "de": "Deutsch", "en": "Englisch", "ko": "Koreanisch",
+                        "zh": "Chinesisch", "ja": "Japanisch", "fr": "Französisch",
+                        "es": "Spanisch", "it": "Italienisch", "ru": "Russisch",
+                        "pt": "Portugiesisch", "ar": "Arabisch",
+                    }
+                    _supported = ", ".join(
+                        _lang_names.get(c, c).upper() for c in _model_langs
+                    )
+                    _alt = None
+                    for _cand, _cm in _MODEL_METADATA.items():
+                        if _cand == original:
+                            continue
+                        if _cm.get("deprecated") or _cm.get("unsuitable_for_summary"):
+                            continue
+                        if _lang_code in (_cm.get("languages") or ()):
+                            _alt = _cand
+                            break
+                    _msg = (
+                        f"\u26a0\ufe0f '{original}' unterst\u00fctzt: {_supported} "
+                        f"\u2014 deine Sprache: {_cur_lang.upper()}. "
+                        f"Ausgabe wird wahrscheinlich NICHT {_cur_lang} sein."
+                    )
+                    if _alt:
+                        _msg += f" Besser: '{_alt}'."
+                    self._show_model_warn(_msg, severity="warning")
+                    return
+            except Exception:
+                pass
+            # PATCH P6-P2b-2: VRAM-Pre-Flight
+            _meta = _get_model_metadata(original)
+            _vram = _get_vram_status()
+            if _meta and _vram:
+                _need = float(_meta.get("vram_estimate_gb", 0) or 0)
+                _free = _vram["free_gb"]
+                if _need > 0 and _need > _free + 0.5:
+                    _alt = _suggest_alternative(original, _free)
+                    if _alt:
+                        _alt_meta = _get_model_metadata(_alt)
+                        _alt_need = float(_alt_meta.get("vram_estimate_gb", 0) or 0)
+                        self._show_model_warn(
+                            f"\u26a0\ufe0f Modell '{original}' ben\u00f6tigt "
+                            f"~{_need:.1f} GB VRAM, frei: {_free:.1f} GB \u2013 "
+                            f"CPU-Offload (langsam). Alternative: '{_alt}' "
+                            f"({_alt_need:.1f} GB).",
+                            severity="warning",
+                        )
+                    else:
+                        self._show_model_warn(
+                            f"\u26a0\ufe0f Modell '{original}' ben\u00f6tigt "
+                            f"~{_need:.1f} GB VRAM, frei: {_free:.1f} GB \u2013 "
+                            f"CPU-Offload (langsam).",
+                            severity="warning",
+                        )
+                    return
+            # PATCH P6-P2o-3: Speed-Pre-Flight (nur wenn VRAM OK)
+            _meta_pf = _get_model_metadata(original)
+            _my_tps = _meta_pf.get("measured_tps")
+            if _my_tps:
+                _best = _find_faster_alternative(original, _my_tps)
+                if _best and _best["tps"] > _my_tps * 1.5:
+                    _est_now = _estimate_summary_time(
+                        None, _my_tps, output_tokens=500, prefill_s=1.5)
+                    _est_best = _estimate_summary_time(
+                        None, _best["tps"], output_tokens=500, prefill_s=1.5)
+                    _t_now = _est_now.get("seconds") or 0
+                    _t_best = _est_best.get("seconds") or 0
+                    _ratio = _best["tps"] / _my_tps
+                    self._show_model_warn(
+                        f"\U0001f4a1 '{original}' ist {_my_tps:.1f} t/s. "
+                        f"'{_best['model']}' wäre {_best['tps']:.1f} t/s "
+                        f"({_ratio:.1f}\u00d7 schneller). "
+                        f"~500 Tokens: {_t_now:.0f}s statt {_t_best:.0f}s.",
+                        severity="info",
+                    )
+                    return
             self._clear_model_warn()
             return
         resolved, _reason = _resolve_summarize_model(original, models)
+        # P11-P1: Choice-Dialog statt nur Warnung (User waehlt aktiv)
+        try:
+            _dialog_shown = self._show_model_choice_dialog(
+                preferred=original,
+                resolved=resolved,
+                available=models,
+                reason=_reason or "",
+            )
+        except Exception as _dlg_exc:
+            _dialog_shown = False
+            log_debug("summarize", f"Model-Choice-Dialog fehlgeschlagen: {_dlg_exc}")
+        if _dialog_shown:
+            return
+        # P11-P1-Fallback: alte Warnung (kein Dialog moeglich / User abgebrochen)
         if resolved:
             self._show_model_warn(
                 f"\u26a0\ufe0f Modell '{original}' ist nicht installiert. "
@@ -83648,6 +91372,15 @@ class SummarizeDialog(BaseDialog):
                 f"ollama pull {original}",
                 severity="error",
             )
+        # END P11-P1-caller
+
+    # PATCH P6-P2-3: mini-test click handler
+    def _on_mini_test_click(self) -> None:
+        model = (self.model_var.get() or "").strip()
+        if not model:
+            return
+        _show_model_dashboard(self, initial_model=model, start_test=True,
+                              on_model_choose=lambda m: self.model_var.set(m))
 
     def _safe_after(
         self,
@@ -83671,6 +91404,17 @@ class SummarizeDialog(BaseDialog):
             log_debug(
                 "summarize",
                 "safe_after: TclError ignoriert (Dialog zerstört)",
+            )
+        except RuntimeError:
+            # PATCH SAFE-AFTER-RUNTIMEERROR-GUARD (Marker 26)
+            # Tkinter wirft RuntimeError('main thread is not in main loop'),
+            # wenn der Root zerstört wurde und ein Worker-Thread noch
+            # after() oder winfo_exists() aufruft. Kein TclError, daher
+            # vom obigen except nicht gefangen → Log-Spam + Race.
+            log_debug(
+                "summarize",
+                "safe_after: RuntimeError ignoriert (Root zerstört, "
+                "Worker-Thread nach Shutdown)",
             )
 
     def _is_destroyed(self) -> bool:
@@ -83851,10 +91595,70 @@ class SummarizeDialog(BaseDialog):
             model_row,
             textvariable=self.model_var,
             values=["llama3.1:8b"],
-            width=16,
+            width=35,  # PATCH 34c-COMBO: war 16, schnitt Modellnamen ab
+            height=20,  # PATCH 34c-COMBO: Dropdown-Höhe
             style="Dark.TCombobox",
         )
         self.model_combo.pack(side="left", padx=4)
+        # PATCH P6-P1-3d: details-button (SummarizeDialog, neben Modell-Combo)
+        self._model_details_btn = tk.Button(
+            model_row,
+            text="ⓘ",
+            command=lambda: _show_model_dashboard(
+                self,
+                initial_model=(self.model_var.get() or "").strip(),
+                start_test=False,
+                on_model_choose=lambda m: self.model_var.set(m),
+            ),
+            bg=getattr(CURRENT_THEME, "BG_TERTIARY", CURRENT_THEME.BG_SECONDARY),
+            fg=CURRENT_THEME.TEXT_PRIMARY,
+            relief="flat",
+            bd=0,
+            font=Fonts.SMALL,
+            cursor="hand2",
+            padx=4,
+            activebackground=getattr(
+                CURRENT_THEME, "BG_HOVER",
+                getattr(CURRENT_THEME, "BG_TERTIARY", CURRENT_THEME.BG_SECONDARY),
+            ),
+            activeforeground=getattr(
+                CURRENT_THEME, "TEXT_ACCENT", CURRENT_THEME.TEXT_PRIMARY,
+            ),
+        )
+        self._model_details_btn.pack(side="left", padx=(2, 4))
+        ToolTip(
+            self._model_details_btn,
+            "Modell-Details: Größe, Kontext, Sprachen, VRAM-Bedarf,\n"
+            "Live-VRAM-Status und Deprecation-Hinweis.",
+        )
+        # === END PATCH P6-P1-3d ===
+        # PATCH P6-P2-3: mini-test button
+        self._mini_test_btn = tk.Button(
+            model_row,
+            text="🧪",
+            command=self._on_mini_test_click,
+            bg=getattr(CURRENT_THEME, "BG_TERTIARY", CURRENT_THEME.BG_SECONDARY),
+            fg=CURRENT_THEME.TEXT_PRIMARY,
+            relief="flat",
+            bd=0,
+            font=Fonts.SMALL,
+            cursor="hand2",
+            padx=4,
+            activebackground=getattr(
+                CURRENT_THEME, "BG_HOVER",
+                getattr(CURRENT_THEME, "BG_TERTIARY", CURRENT_THEME.BG_SECONDARY),
+            ),
+            activeforeground=getattr(
+                CURRENT_THEME, "TEXT_ACCENT", CURRENT_THEME.TEXT_PRIMARY,
+            ),
+        )
+        self._mini_test_btn.pack(side="left", padx=(0, 4))
+        ToolTip(
+            self._mini_test_btn,
+            "Mini-Test: Modell laden, VRAM-Peak messen, Tokens/s ermitteln.\n"
+            "Dauer je nach Modell 5–60 s.",
+        )
+        # === END PATCH P6-P2-3 ===
         self.model_status_label = tk.Label(
             model_row,
             text="",
@@ -83954,10 +91758,8 @@ class SummarizeDialog(BaseDialog):
             style="Dark.TCombobox",
         )
         self.strategy_combo.pack(side="left", padx=4)
-        self.strategy_combo.bind(
-            "<<ComboboxSelected>>",
-            lambda e: setattr(self, "strategy", self.strategy_var.get()),
-        )
+        # PATCH P8-P1-2b: strategy_combo an _on_setting_changed binden
+        self.strategy_combo.bind("<<ComboboxSelected>>", self._on_setting_changed)
 
         prof_frame = tk.Frame(left_lf, bg=CURRENT_THEME.BG_SECONDARY)
         prof_frame.pack(fill="x", pady=(2, 0))
@@ -84032,11 +91834,8 @@ class SummarizeDialog(BaseDialog):
             fg=CURRENT_THEME.TEXT_PRIMARY,
             font=Fonts.SMALL,
             selectcolor=CURRENT_THEME.BG_TERTIARY,
-            command=lambda: setattr(
-                self,
-                "use_structured_output",
-                self.structured_var.get(),
-            ),
+            # PATCH P8-P1-2b: structured_cb an _on_setting_changed binden
+            command=self._on_setting_changed,
         )
         self.structured_cb.pack(anchor="w", pady=1)
 
@@ -84222,9 +92021,11 @@ class SummarizeDialog(BaseDialog):
         )
         self.context_entry.pack(side="left", fill="x", expand=True, padx=4)
         try:
+            # PATCH GUI-PLACEHOLDER-NEUTRAL-DIALOG
             ToolTip(
                 self.context_entry,
-                "z. B. Koreanische Lehrerin, Hangang, Ttukseom Park, Marakochi.\n"
+                "Eigene Begriffe, die im Video vorkommen — pro Komma trennen.\n"
+                "Beispiele: 'Markenname', 'Ortsname', 'Fachbegriff'.\n"
                 "Der LLM nutzt diese Begriffe zur Identifikation,\n"
                 "erfindet aber NICHTS, was nicht im Transkript steht.",
             )
@@ -84558,24 +92359,65 @@ class SummarizeDialog(BaseDialog):
         old_style = self.style
         old_title = self.use_title_context
         old_structured = self.use_structured_output
+        # PATCH P8-P1-2a: strategy_var mitbehandeln
+        old_strategy = self.strategy
 
         new_lang = self._get_valid_language(self.lang_var.get())
         new_style = self._get_valid_style(self.style_var.get())
         new_title = self.title_var.get()
         new_structured = self.structured_var.get()
+        # PATCH P8-P1-2a: strategy_var lesen
+        new_strategy = self.strategy_var.get()
 
         has_changed = (
             new_lang != old_lang
             or new_style != old_style
             or new_title != old_title
             or new_structured != old_structured
+            # PATCH P8-P1-2a: strategy_var beruecksichtigen
+            or new_strategy != old_strategy
         )
         if not has_changed:
             return
 
+        # PATCH P8-P1-1b: adv.* defensiv synchronisieren
+        # PATCH P8-P1-1d: Logging fuer Verifikation
+        try:
+            _adv = getattr(getattr(self, "gui", None), "advanced_settings", None)
+            if _adv is not None:
+                _changed = []
+                if new_lang != old_lang:
+                    _adv.summary_language = new_lang
+                    _changed.append(f"lang={new_lang!r}")
+                if new_style != old_style:
+                    _adv.summary_style = new_style
+                    _changed.append(f"style={new_style!r}")
+                if new_title != old_title:
+                    _adv.summary_use_title = new_title
+                    _changed.append(f"title={new_title!r}")
+                if new_structured != old_structured:
+                    _adv.summary_structured = new_structured
+                    _changed.append(f"structured={new_structured!r}")
+                # PATCH P8-P1-2a: strategy ebenfalls spiegeln
+                if new_strategy != old_strategy:
+                    _adv.summary_strategy = new_strategy
+                    _changed.append(f"strategy={new_strategy!r}")
+                if _changed and DEBUG_LEVEL >= 3:
+                    log_debug(
+                        "summarize",
+                        f"[P8-P1-1b] adv.* synced: {', '.join(_changed)}",
+                    )
+            elif DEBUG_LEVEL >= 3:
+                log_debug("summarize", "[P8-P1-1b] _adv is None — NICHT synced")
+        except Exception as _e:
+            if DEBUG_LEVEL >= 3:
+                log_debug("summarize", f"[P8-P1-1b] sync-Fehler: {_e}")
+
+        # PATCH P8-P1-1a: Nur Stil-Wechsel braucht Bestaetigung
+        # (Sprache aendert den Prompt-Inhalt nicht, nur die Zielsprache)
         if (
             self._user_edited_prompt
-            and (new_lang != old_lang or new_style != old_style)
+            and (new_style != old_style)
             and not self._ask_confirm_settings_change(old_lang, old_style)
         ):
             self._restore_settings(old_lang, old_style, old_title, old_structured)
@@ -84585,6 +92427,8 @@ class SummarizeDialog(BaseDialog):
         self.style = new_style
         self.use_title_context = new_title
         self.use_structured_output = new_structured
+        # PATCH P8-P1-2a: strategy setzen
+        self.strategy = new_strategy
 
         self._user_edited_prompt = False
         self._reset_to_default_prompt()
@@ -84670,6 +92514,16 @@ class SummarizeDialog(BaseDialog):
         self.style = style
         self.use_title_context = title
         self.use_structured_output = structured
+        # PATCH P8-P1-1c: adv.* zurueckspiegeln
+        try:
+            _adv = getattr(getattr(self, "gui", None), "advanced_settings", None)
+            if _adv is not None:
+                _adv.summary_language = lang
+                _adv.summary_style = style
+                _adv.summary_use_title = title
+                _adv.summary_structured = structured
+        except Exception:
+            pass
         self.status_label.config(text="ℹ️ Änderung verworfen (Benutzerabbruch)")
 
     def test_prompt(self) -> None:
@@ -84817,7 +92671,7 @@ class SummarizeDialog(BaseDialog):
 
         if hasattr(self, "status_label") and self.status_label is not None:
             try:
-                if self.status_label.winfo_exists():
+                if _safe_winfo_exists(self.status_label):
                     self.status_label.config(text="")
             except Exception as e:
                 logger.debug("Ignored exception: %s", e, exc_info=True)
@@ -86592,6 +94446,8 @@ class InstallDependencyDialog(BaseDialog):
                 "loky",
                 "requests",
                 "aiohttp",
+                "yt-dlp-ejs", 
+                "deno",
             },
         ),
     }
@@ -86606,8 +94462,9 @@ class InstallDependencyDialog(BaseDialog):
     }
 
     PACKAGE_GROUP_HIGHLIGHTED: ClassVar[frozenset[str]] = frozenset({"basis"})
+    YOUTUBE_PYTHON_PACKAGES: ClassVar[set[str]] = {"yt-dlp-ejs", "deno"}
     CRITICAL_PYTHON_PACKAGES: ClassVar[set[str]] = (
-        BASIS_PYTHON_PACKAGES | FEATURE_PYTHON_PACKAGES
+        BASIS_PYTHON_PACKAGES | FEATURE_PYTHON_PACKAGES | YOUTUBE_PYTHON_PACKAGES
     )
 
     _PYTHON_PACKAGE_MODULE_MAP: ClassVar[dict[str, str]] = {
@@ -86631,6 +94488,8 @@ class InstallDependencyDialog(BaseDialog):
         "pywin32": "win32api",
         "loky": "loky",
         "nltk": "nltk",
+        "yt-dlp-ejs": "yt_dlp_ejs",
+        "deno": "deno",
     }
 
     SYSTEM_PACKAGES: ClassVar[dict[str, dict[str, str]]] = {
@@ -86645,9 +94504,12 @@ class InstallDependencyDialog(BaseDialog):
             "apt": "yt-dlp",
             "pacman": "yt-dlp",
             "brew": "yt-dlp",
-            "pip": "yt-dlp",
+            "pip": "yt-dlp[default,deno]",
             "winget": "yt-dlp.yt-dlp",
         },
+        "deno": {
+            "pip": "deno",
+        },        
         "vlc": {"apt": "vlc", "pacman": "vlc", "brew": "vlc", "winget": "VideoLAN.VLC"},
         "espeak": {
             "apt": "espeak",
@@ -88727,6 +96589,22 @@ class InstallDependencyDialog(BaseDialog):
                 False,
             ),
             (
+                "yt-dlp-ejs",
+                "yt-dlp-ejs (YouTube JS-Solver)",
+                "yt_dlp_ejs",
+                "yt-dlp-ejs",
+                True,   # critical
+                False,
+            ),
+            (
+                "deno",
+                "Deno (JS-Laufzeit für YouTube)",
+                "deno",
+                "deno",
+                True,   # critical
+                False,
+            ),
+            (
                 "pywin32",
                 "pywin32 (Windows only)",
                 "win32api",
@@ -88735,7 +96613,6 @@ class InstallDependencyDialog(BaseDialog):
                 True,
             ),
         ]
-
         if not hasattr(self, "_package_availability_cache"):
             self._package_availability_cache: dict[str, bool] = {}
         if not hasattr(self, "_package_version_cache"):
@@ -94884,7 +102761,7 @@ class AdvancedSettingsDialog:
                 "best_of": 5,
                 "suppress_tokens": "-1",
                 "summarize_temperature": 0.1,
-                "summarize_model": "qwen2.5:7b",
+                "summarize_model": "llama3.1:8b",  # PATCH 34b
                 "tts_engine": "piper",
                 "tts_length_scale": 0.9,
                 "tts_sentence_silence": 0.1,
@@ -94932,7 +102809,7 @@ class AdvancedSettingsDialog:
                 "best_of": 5,
                 "suppress_tokens": "-1",
                 "summarize_temperature": 0.1,
-                "summarize_model": "qwen2.5:7b",
+                "summarize_model": "llama3.1:8b",  # PATCH 34b
                 "tts_engine": "piper",
                 "tts_length_scale": 0.75,
                 "tts_sentence_silence": 0.05,
@@ -94980,7 +102857,7 @@ class AdvancedSettingsDialog:
                 "best_of": 5,
                 "suppress_tokens": "-1",
                 "summarize_temperature": 0.1,
-                "summarize_model": "qwen2.5:7b",
+                "summarize_model": "llama3.1:8b",  # PATCH 34b
                 "tts_engine": "piper",
                 "tts_length_scale": 0.75,
                 "tts_sentence_silence": 0.05,
@@ -95029,7 +102906,7 @@ class AdvancedSettingsDialog:
                 "best_of": 5,
                 "suppress_tokens": "-1",
                 "summarize_temperature": 0.1,
-                "summarize_model": "qwen2.5:7b",
+                "summarize_model": "llama3.1:8b",  # PATCH 34b
                 "tts_engine": "piper",
                 "tts_length_scale": 1.0,
                 "tts_sentence_silence": 0.15,
@@ -95077,7 +102954,7 @@ class AdvancedSettingsDialog:
                 "best_of": 5,
                 "suppress_tokens": "-1",
                 "summarize_temperature": 0.1,
-                "summarize_model": "qwen2.5:7b",
+                "summarize_model": "llama3.1:8b",  # PATCH 34b
                 "tts_engine": "piper",
                 "tts_length_scale": 0.9,
                 "tts_sentence_silence": 0.1,
@@ -95125,7 +103002,7 @@ class AdvancedSettingsDialog:
                 "best_of": 5,
                 "suppress_tokens": "-1",
                 "summarize_temperature": 0.1,
-                "summarize_model": "qwen2.5:7b",
+                "summarize_model": "llama3.1:8b",  # PATCH 34b
                 "tts_engine": "piper",
                 "tts_length_scale": 0.8,
                 "tts_sentence_silence": 0.1,
@@ -95380,7 +103257,7 @@ class AdvancedSettingsDialog:
         self.high_words_var = tk.IntVar(value=12)
         self.blacklist_mode_var = tk.StringVar(value="word")
         self.summarize_temperature_var = tk.DoubleVar(value=0.1)
-        self.summarize_model_var = tk.StringVar(value="qwen2.5:7b")
+        self.summarize_model_var = tk.StringVar(value="qwen2.5:7b-instruct-q5_K_M")  # PATCH P6-P2i-3 (vorher qwen2.5:14b)
         self.sentence_interval_var = tk.DoubleVar(value=3.0)
         self.sentence_words_var = tk.IntVar(value=30)
         self.audio_enhancement_var = tk.BooleanVar(value=False)
@@ -97013,7 +104890,8 @@ class AdvancedSettingsDialog:
             ollama_frame,
             textvariable=self.ollama_model_var,
             values=[],
-            width=15,
+            width=35,  # PATCH 34c-COMBO
+            height=20,  # PATCH 34c-COMBO
             style="Dark.TCombobox",
         )
         self.ollama_combo.pack(side="left", fill="x", expand=True)
@@ -100290,7 +108168,7 @@ class AdvancedSettingsDialog:
             self._get_safe(adv, "summarize_temperature", 0.1),
         )
         self.summarize_model_var.set(
-            self._get_safe(adv, "summarize_model", "qwen2.5:7b"),
+            self._get_safe(adv, "summarize_model", "qwen2.5:14b")  # PATCH 34e-model,
         )
 
         self.sentence_interval_var.set(
@@ -101966,8 +109844,11 @@ class AdvancedSettingsDialog:
                             logger.warning(f"_fetch_ollama_models: JSON‑Fehler: {e}")
                             self._update_ollama_label("⚠️ Ungültige Server‑Antwort")
                             return
-                        models = [m.get("name", "") for m in data.get("models", [])]
-                        models = [m for m in models if m]
+                        # PATCH P6-P2s-2a: alphabetisch sortiert
+                        models = sorted(
+                            m.get("name", "") for m in data.get("models", [])
+                            if m.get("name")
+                        )
                         if DEBUG_LEVEL >= 3:
                             log_debug("ollama", f"Gefundene Modelle: {models}")
                         if not models:
@@ -102041,7 +109922,7 @@ class AdvancedSettingsDialog:
                     return
             except tk.TclError:
                 return
-            self.ollama_combo["values"] = models
+            self.ollama_combo["values"] = sorted(models)  # PATCH P6-P2s-2b
             current = self.ollama_model_var.get()
             if current in models:
                 pass
@@ -107372,6 +115253,1285 @@ class DragonWhispererGUI:
                 "update_stream_info wird nicht funktionieren",
             )
 
+    # ══════════════════════════════════════════════════════════════════
+    # [FIX-v37b] MIKROFON-GUI (MicLive-Button + Geräteauswahl)
+    # ══════════════════════════════════════════════════════════════════
+
+    def _build_microphone_controls(self, parent):
+        """Erstellt die Mikrofon-Steuerung (MicLive-Button + Geräteauswahl).
+
+        Wird aus WhisperLayoutManager.create_layout() aufgerufen, direkt
+        nach create_compact_control_panel(input_frame).
+
+        Widgets:
+          - self._mic_device_combo (ttk.Combobox, Geräteauswahl)
+          - self.mic_live_btn (tk.Button, Toggle Start/Stop)
+          - self._mic_status_label (tk.Label, Status)
+        """
+        import logging
+        import tkinter as tk
+        from tkinter import ttk
+
+        _logger = logging.getLogger("dragon")
+        theme = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+
+        # Defensive Init
+        if not hasattr(self, "_mic_active"):
+            self._mic_active = False
+        if not hasattr(self, "_mic_device_indices"):
+            self._mic_device_indices = []
+        if not hasattr(self, "_mic_ready"):
+            self._mic_ready = False
+
+        mic_frame = tk.Frame(parent, bg=theme.BG_PRIMARY)
+        try:
+            mic_frame.pack(fill="x", pady=(8, 0))
+        except tk.TclError:
+            # Fallback: grid (falls parent grid verwendet)
+            try:
+                mic_frame.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+            except tk.TclError:
+                _logger.warning("mic_frame konnte nicht gepackt werden")
+                return
+
+        # Label
+        try:
+            tk.Label(
+                mic_frame,
+                text="🎤 Mikrofon:",
+                bg=theme.BG_PRIMARY,
+                fg=theme.TEXT_PRIMARY,
+                font=Fonts.PRIMARY,
+            ).pack(side="left", padx=(0, 5))
+        except Exception:
+            pass
+
+        # Combobox (Geräteauswahl)
+        self._mic_device_combo = None
+        try:
+            self._mic_device_combo = ttk.Combobox(
+                mic_frame,
+                state="readonly",
+                width=35,
+                font=Fonts.SMALL,
+                style="Dark.TCombobox",
+            )
+            self._mic_device_combo.pack(side="left", padx=5)
+            self._mic_device_combo.bind(
+                "<<ComboboxSelected>>",
+                self._on_mic_device_changed,
+            )
+
+            # [FIX-v38] Dropdown-Toplevel soll nicht im Vordergrund bleiben.
+            #   Das Dropdown ist ein separates Toplevel-Fenster. Wir setzen
+            #   "-topmost 0", sobald es erstellt wird, und schließen es bei
+            #   FocusOut des Hauptfensters.
+            def _fix_combobox_dropdown(event=None, _combo=self._mic_device_combo):
+                try:
+                    popdown = _combo.tk.call(
+                        "ttk::combobox::PopdownWindow", _combo
+                    )
+                    if popdown:
+                        _combo.tk.call(
+                            "wm", "attributes", popdown, "-topmost", 0
+                        )
+                except Exception:
+                    pass
+
+            # [FIX-v39] FocusOut-Handler ENTFERNT – er schloss das Dropdown
+            #   sofort beim Öffnen (Fokus verliert die Combobox).
+            #   Stattdessen: nur -topmost 0 setzen.
+            self._mic_device_combo.bind("<Button-1>", _fix_combobox_dropdown)
+            try:
+                ToolTip(
+                    self._mic_device_combo,
+                    "Wählen Sie das Mikrofon für die Live-Transkription aus.",
+                )
+            except Exception:
+                pass
+        except Exception as e:
+            _logger.warning("Mikrofon-Combobox: %s", e)
+
+        # MicLive-Button (Toggle)
+        try:
+            self.mic_live_btn = tk.Button(
+                mic_frame,
+                text="🎤 MicLive",
+                command=self._on_mic_live_toggle,
+                bg=theme.BG_TERTIARY,
+                fg=theme.TEXT_PRIMARY,
+                font=Fonts.BUTTON,
+                padx=15,
+                pady=4,
+                cursor="hand2",
+                activebackground=theme.DRAGON_GREEN_LIGHT,
+                activeforeground=theme.TEXT_PRIMARY,
+            )
+            self.mic_live_btn.pack(side="left", padx=5)
+            try:
+                ToolTip(
+                    self.mic_live_btn,
+                    "🎤 Mikrofon-Aufnahme starten/stoppen\n"
+                    "(Live-Transkription + Übersetzung)",
+                )
+            except Exception:
+                pass
+        except Exception as e:
+            _logger.warning("MicLive-Button: %s", e)
+            self.mic_live_btn = None
+
+        # Status-Label (detailliert)
+        try:
+            self._mic_status_label = tk.Label(
+                mic_frame,
+                text="",
+                bg=theme.BG_PRIMARY,
+                fg=theme.TEXT_SECONDARY,
+                font=Fonts.SMALL,
+            )
+            self._mic_status_label.pack(side="left", padx=10)
+        except Exception:
+            self._mic_status_label = None
+
+        # [FIX-v45] Lade-/Bereitschafts-Anzeige (neben dB-Label)
+        #   Zeigt 4 Zustände: Bereit / Lädt / Aktiv / Kein Gerät
+        # [FIX-v55c] In-Memory-Attribut für gespeicherte Auswahl (Session)
+        if not hasattr(self, "_mic_saved_selection"):
+            self._mic_saved_selection = ""
+
+        # [FIX-v51] Initial "⏳ Lädt..." – der AudioProcessor ist noch
+        #   nicht bereit (wird per _safe_after(800, _refresh_mic_devices)
+        #   initialisiert). Wechselt zu "Bereit", sobald die Geräte geladen
+        #   sind und ein Gerät ausgewählt wurde.
+        try:
+            self._mic_load_label = tk.Label(
+                mic_frame,
+                text="⏳ Lädt...",
+                bg=theme.BG_PRIMARY,
+                fg=theme.WARNING,
+                font=Fonts.SMALL,
+            )
+            self._mic_load_label.pack(side="left", padx=(10, 5))
+            # Flag: wird in _refresh_mic_devices auf True gesetzt
+            self._mic_ready = False
+        except Exception:
+            self._mic_load_label = None
+            self._mic_ready = False
+
+        # [FIX-v41] VU-Meter (Canvas rechts neben MicLive)
+        try:
+            self._mic_vu_canvas = tk.Canvas(
+                mic_frame,
+                width=120,
+                height=14,
+                bg=theme.BG_TERTIARY,
+                highlightthickness=1,
+                highlightbackground=theme.BORDER,
+            )
+            self._mic_vu_canvas.pack(side="left", padx=(10, 5))
+            # Hintergrund-Rechteck (leer)
+            self._mic_vu_bg = self._mic_vu_canvas.create_rectangle(
+                0, 0, 120, 14, fill=theme.BG_TERTIARY, outline=""
+            )
+            # Pegel-Rechteck (wird dynamisch angepasst)
+            self._mic_vu_bar = self._mic_vu_canvas.create_rectangle(
+                0, 0, 0, 14, fill=theme.SUCCESS, outline=""
+            )
+            # dB-Label
+            self._mic_vu_label = tk.Label(
+                mic_frame,
+                text="-∞ dB",
+                bg=theme.BG_PRIMARY,
+                fg=theme.TEXT_SECONDARY,
+                font=Fonts.SMALL,
+                width=8,
+            )
+            self._mic_vu_label.pack(side="left", padx=(2, 5))
+
+            # VU-Update-Schleife starten (50ms)
+            try:
+                _safe_after = getattr(self, "_safe_after", None)
+                if callable(_safe_after):
+                    _safe_after(200, self._update_mic_vu_meter)
+            except Exception:
+                pass
+        except Exception as _vu_e:
+            _logger.warning("VU-Meter konnte nicht erstellt werden: %s", _vu_e)
+            self._mic_vu_canvas = None
+            self._mic_vu_label = None
+
+        # [FIX-v41] Level-Update-Methode (wird per after aufgerufen)
+        if not hasattr(self, "_update_mic_vu_meter"):
+            def _update_mic_vu_meter(self):
+                """Aktualisiert das VU-Meter (dBFS → Rechteck-Breite)."""
+                try:
+                    if not getattr(self, "_mic_active", False):
+                        # Nicht aktiv → zurücksetzen
+                        if getattr(self, "_mic_vu_canvas", None) is not None:
+                            try:
+                                self._mic_vu_canvas.coords(
+                                    self._mic_vu_bar, 0, 0, 0, 14
+                                )
+                                if getattr(self, "_mic_vu_label", None) is not None:
+                                    self._mic_vu_label.config(text="-∞ dB")
+                            except Exception:
+                                pass
+                        # Weiterplanen
+                        try:
+                            if hasattr(self, "root") and self.root is not None:
+                                self.root.after(200, self._update_mic_vu_meter)
+                        except Exception:
+                            pass
+                        return
+
+                    # dBFS-Wert holen
+                    _ap = getattr(self, "audio_processor", None)
+                    if _ap is not None:
+                        _dbfs = float(getattr(_ap, "_mic_level_dbfs", -100.0))
+                        _rms = float(getattr(_ap, "_mic_level_rms", 0.0))
+                        _chunks = int(getattr(_ap, "_mic_chunks_total", 0))
+                    else:
+                        _dbfs = -100.0
+                        _rms = 0.0
+                        _chunks = 0
+
+                    # [FIX-v44] VU-Diagnose alle 5s auf ERROR-Level
+                    try:
+                        import time as _t44
+                        _now = _t44.monotonic()
+                        _last = getattr(self, "_mic_vu_last_log", 0.0)
+                        if _now - _last >= 5.0:
+                            logger.error(
+                                "🎤 [VU] dBFS=%.1f, RMS=%.1f, chunks=%d "
+                                "(grün=-30..-6, rot=>-6, grau=<-30)",
+                                _dbfs, _rms, _chunks,
+                            )
+                            # Warnung wenn zu leise (RMS < 100 = ~-50 dBFS)
+                            if _dbfs < -50.0 and _chunks > 0:
+                                logger.warning(
+                                    "🎤 [VU] ⚠️ Mikrofon-Signal sehr leise "
+                                    "(dBFS=%.1f) – Lautstärke in OS-Einstellungen erhöhen?",
+                                    _dbfs,
+                                )
+                            self._mic_vu_last_log = _now
+                    except Exception:
+                        pass
+
+                    # Farbe nach dBFS
+                    _theme = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+                    if _dbfs > -6.0:
+                        _color = _theme.ERROR  # rot – Übersteuerung
+                    elif _dbfs > -30.0:
+                        _color = _theme.SUCCESS  # grün – optimal
+                    else:
+                        _color = _theme.TEXT_SECONDARY  # grau – zu leise
+
+                    # Rechteck-Breite: -60 dB bis 0 dB → 0 bis 120px
+                    if _dbfs <= -60.0:
+                        _width = 0
+                    elif _dbfs >= 0.0:
+                        _width = 120
+                    else:
+                        _width = int((_dbfs + 60.0) / 60.0 * 120.0)
+
+                    if getattr(self, "_mic_vu_canvas", None) is not None:
+                        try:
+                            self._mic_vu_canvas.coords(
+                                self._mic_vu_bar, 0, 0, _width, 14
+                            )
+                            self._mic_vu_canvas.itemconfig(self._mic_vu_bar, fill=_color)
+                        except Exception:
+                            pass
+                    if getattr(self, "_mic_vu_label", None) is not None:
+                        try:
+                            if _dbfs <= -60.0:
+                                _txt = "-∞ dB"
+                            else:
+                                _txt = f"{_dbfs:+.0f} dB"
+                            self._mic_vu_label.config(text=_txt, fg=_color)
+                        except Exception:
+                            pass
+
+                    # [FIX-v46] Status-Label – nutzt _mic_active (4 Zustände)
+                    #   Vorher wurde 'Lädt...' angezeigt, obwohl Aufnahme
+                    #   gestoppt war (weil chunks==0 auch bei Stopp gilt).
+                    if getattr(self, "_mic_load_label", None) is not None:
+                        try:
+                            _ll = self._mic_load_label
+                            _theme2 = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+                            _ap2 = getattr(self, "audio_processor", None)
+                            _active2 = bool(getattr(_ap2, "_mic_active", False)) if _ap2 else False
+                            _chunks2 = int(getattr(_ap2, "_mic_chunks_total", 0)) if _ap2 else 0
+
+                            if not _active2:
+                                # Mikrofon gestoppt → Bereit
+                                _ll.config(
+                                    text="Bereit",
+                                    fg=_theme2.TEXT_SECONDARY,
+                                )
+                            elif _chunks2 == 0:
+                                # Aufnahme läuft, aber noch keine Chunks
+                                # (die ersten 5 Sekunden nach Start)
+                                _ll.config(
+                                    text="⏳ Lädt...",
+                                    fg=_theme2.WARNING,
+                                )
+                            elif _dbfs > -55.0:
+                                # Chunks kommen + Pegel ok → Aktiv
+                                _ll.config(
+                                    text="🎤 Aktiv",
+                                    fg=_theme2.SUCCESS,
+                                )
+                            else:
+                                # Chunks kommen, aber Pegel zu niedrig
+                                _ll.config(
+                                    text="🔇 Leise",
+                                    fg=_theme2.WARNING,
+                                )
+                        except Exception:
+                            pass
+
+                    # Weiterplanen (50ms)
+                    try:
+                        if hasattr(self, "root") and self.root is not None:
+                            self.root.after(50, self._update_mic_vu_meter)
+                    except Exception:
+                        pass
+                except Exception as _e:
+                    logger.debug("VU-Update: %s", _e)
+
+            # Methode an die Klasse binden (monkey-patch)
+            try:
+                _cls = type(self)
+                if not hasattr(_cls, "_update_mic_vu_meter"):
+                    setattr(_cls, "_update_mic_vu_meter", _update_mic_vu_meter)
+            except Exception:
+                pass
+
+        # [FIX-v53] Test-Button (3s Aufnahme mit dBFS-Anzeige)
+        try:
+            self._mic_test_btn = tk.Button(
+                mic_frame,
+                text="🎙️ Test",
+                command=self._on_mic_test_clicked,
+                bg=theme.BG_TERTIARY,
+                fg=theme.TEXT_PRIMARY,
+                font=Fonts.SMALL,
+                padx=8,
+                pady=2,
+                cursor="hand2",
+            )
+            self._mic_test_btn.pack(side="left", padx=(5, 0))
+            try:
+                ToolTip(
+                    self._mic_test_btn,
+                    "🎙️ Mikrofon testen\n"
+                    "Nimmt 3 Sekunden auf und zeigt den Pegel.\n"
+                    "Du siehst sofort ob das gewählte Mikrofon funktioniert.",
+                )
+            except Exception:
+                pass
+        except Exception as _tb53:
+            _logger.warning("Test-Button: %s", _tb53)
+            self._mic_test_btn = None
+
+        self._mic_ready = True
+        _logger.info("🎤 Mikrofon-Steuerung erstellt")
+
+        # Geräte laden (verzögert, falls AudioProcessor noch nicht bereit)
+        try:
+            _safe_after = getattr(self, "_safe_after", None)
+            if callable(_safe_after):
+                _safe_after(800, self._refresh_mic_devices)
+            elif hasattr(self, "root") and self.root is not None:
+                self.root.after(800, self._refresh_mic_devices)
+        except Exception as e:
+            _logger.debug("Mikrofon-Refresh-Scheduling: %s", e)
+
+    def _refresh_mic_devices(self):
+        """Füllt die Mikrofon-Combobox mit verfügbaren Geräten.
+
+        [FIX-v41] In Thread ausgelagert – sd.query_devices() blockiert
+        auf Linux (ALSA) manchmal 2–5 Sekunden und friert den GUI-Thread ein.
+        """
+        import logging
+        import threading
+        _logger = logging.getLogger("dragon")
+
+        combo = getattr(self, "_mic_device_combo", None)
+        if combo is None:
+            return
+
+        ap = getattr(self, "audio_processor", None)
+        if ap is None:
+            try:
+                _safe_after = getattr(self, "_safe_after", None)
+                if callable(_safe_after):
+                    _safe_after(500, self._refresh_mic_devices)
+            except Exception:
+                pass
+            return
+
+        def _worker():
+            try:
+                devices = ap._list_microphone_devices()
+            except Exception as e:
+                _logger.warning("Mikrofon-Liste: %s", e)
+                devices = []
+            # Zurück in GUI-Thread
+            try:
+                _safe_after = getattr(self, "_safe_after", None)
+                if callable(_safe_after):
+                    _safe_after(
+                        0,
+                        lambda: self._apply_mic_devices_to_combobox(devices),
+                    )
+                elif hasattr(self, "root") and self.root is not None:
+                    self.root.after(
+                        0,
+                        lambda: self._apply_mic_devices_to_combobox(devices),
+                    )
+            except Exception as e:
+                _logger.debug("Mikrofon-Liste (GUI-Update): %s", e)
+
+        threading.Thread(
+            target=_worker,
+            name="DW-MicRefresh",
+            daemon=True,
+        ).start()
+
+    def _apply_mic_devices_to_combobox(self, devices):
+        """Wendet die Geräte-Liste auf die Combobox an (GUI-Thread).
+
+        [FIX-v43] Vollständiger Body – in v41 fehlte er (Combobox blieb leer).
+        """
+        import logging
+        _logger = logging.getLogger("dragon")
+        combo = getattr(self, "_mic_device_combo", None)
+        if combo is None:
+            return
+
+        if not devices:
+            try:
+                combo["values"] = ["(keine Mikrofone gefunden)"]
+                combo.set("(keine Mikrofone gefunden)")
+            except Exception:
+                pass
+            self._mic_device_indices = []
+            _logger.warning("🎤 Keine Mikrofone gefunden (Liste leer)")
+            return
+
+        # [FIX-v53] Lesbare Namen aus friendly_label
+        #   Format: "🎧 Headset: Arctis Nova 3 [ALSA] (48kHz)"
+        names = []
+        for d in devices:
+            _label = d.get("friendly_label")
+            if not _label:
+                _label = self._friendly_device_label(d)
+            names.append(_label)
+
+        try:
+            combo["values"] = names
+            self._mic_device_indices = [d["index"] for d in devices]
+        except Exception as e:
+            _logger.warning("Mikrofon-Combobox-Werte: %s", e)
+            return
+
+        # [FIX-v55c] Gespeicherte Auswahl wiederherstellen:
+        #   1. JSON-Datei (zuverlässigste, weil unabhängig von save_to_file)
+        #   2. advanced_settings.audio_input_device (Fallback)
+        #   3. In-Memory _mic_saved_selection (falls Session)
+        #   4. Default: erster Eintrag
+        saved = ""
+        try:
+            import json as _json55b
+            from pathlib import Path as _P55b
+            _state_file = _P55b.home() / ".config" / "dragonwhisperer" / "mic_selection.json"
+            if _state_file.exists():
+                _data = _json55b.loads(_state_file.read_text(encoding="utf-8"))
+                saved = _data.get("audio_input_device", "")
+        except Exception:
+            pass
+
+        if not saved:
+            saved = getattr(self, "_mic_saved_selection", "")
+
+        if not saved:
+            try:
+                saved = getattr(self.advanced_settings, "audio_input_device", "")
+            except Exception:
+                saved = ""
+
+        # Matching: exakt ODER fuzzy (enthält-Übereinstimmung)
+        # [FIX-v55d] Fuzzy-Match verbessert:
+        #   Bug in v55c: _saved_parts[-1] nahm den LETZTEN Teil
+        #   ("USB Audio (hw:2,0)") – aber der Gerätename steht VORNE
+        #   ("Arctis Nova 3"). Jetzt: ALLE Teile prüfen.
+        _matched = False
+        if saved:
+            try:
+                if saved in names:
+                    combo.set(saved)
+                    _matched = True
+                    _logger.error("🎤 Auswahl wiederhergestellt (exakt): %s", saved)
+                else:
+                    # [FIX-v55d] Alle Teile des gespeicherten Strings als Kandidaten
+                    _saved_parts = [p.strip() for p in saved.split(":") if p.strip()]
+                    _candidates = []
+                    for _part in _saved_parts:
+                        _clean = _part.split("[")[0].strip()
+                        if _clean:
+                            _candidates.append(_clean.lower())
+                    # Kompletter String als Fallback
+                    _candidates.append(saved.lower())
+
+                    _found = None
+                    for _cand in _candidates:
+                        if not _cand or len(_cand) < 3:
+                            continue
+                        for _i, _n in enumerate(names):
+                            if _cand in _n.lower():
+                                _found = (_i, _n, _cand)
+                                break
+                        if _found:
+                            break
+
+                    if _found:
+                        _i, _n, _cand = _found
+                        combo.current(_i)
+                        _matched = True
+                        _logger.error(
+                            "🎤 Auswahl wiederhergestellt (fuzzy): %s → %s",
+                            _cand[:30], _n[:50],
+                        )
+            except Exception as e:
+                _logger.debug("Auswahl-Wiederherstellung: %s", e)
+
+        if not _matched:
+            try:
+                combo.current(0)
+                _logger.info("🎤 Keine gespeicherte Auswahl – nehme ersten Eintrag")
+            except Exception:
+                pass
+
+        _logger.error(
+            "🎤 %d Mikrofon(e) in Combobox geladen: %s",
+            len(devices), names[:3],
+        )
+
+        # [FIX-v51] _mic_ready auf True + Status-Label auf "Bereit"
+        #   (Mikrofon ist jetzt auswählbar → "Bereit")
+        self._mic_ready = True
+        _ll51 = getattr(self, "_mic_load_label", None)
+        if _ll51 is not None:
+            try:
+                _th51 = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+                _ll51.config(text="Bereit", fg=_th51.TEXT_SECONDARY)
+            except Exception:
+                pass
+
+        if not devices:
+            try:
+                combo["values"] = ["(keine Mikrofone gefunden)"]
+                combo.set("(keine Mikrofone gefunden)")
+            except Exception:
+                pass
+            self._mic_device_indices = []
+            return
+
+        names = [f"{d['name']} (Idx {d['index']})" for d in devices]
+        try:
+            combo["values"] = names
+            self._mic_device_indices = [d["index"] for d in devices]
+        except Exception as e:
+            _logger.warning("Mikrofon-Combobox-Werte: %s", e)
+            return
+
+        # Gespeicherte Auswahl wiederherstellen
+        saved = getattr(self.advanced_settings, "audio_input_device", "")
+        try:
+            if saved and saved in names:
+                combo.set(saved)
+            else:
+                # Default: System-Default (Index 0) oder erstes Gerät
+                default_idx = None
+                try:
+                    import sounddevice as sd
+                    d = sd.default.device
+                    if isinstance(d, (list, tuple)) and len(d) > 0:
+                        default_idx = d[0]
+                except Exception:
+                    pass
+
+                found = False
+                if default_idx is not None:
+                    for j, idx in enumerate(self._mic_device_indices):
+                        if idx == default_idx:
+                            combo.current(j)
+                            found = True
+                            break
+                if not found:
+                    combo.current(0)
+        except Exception:
+            pass
+
+        _logger.info("🎤 %d Mikrofon(e) geladen", len(devices))
+
+    def _on_mic_device_changed(self, event=None):
+        """Speichert die Mikrofon-Auswahl in AdvancedSettings."""
+        import logging
+        _logger = logging.getLogger("dragon")
+
+        combo = getattr(self, "_mic_device_combo", None)
+        if combo is None:
+            return
+
+        try:
+            selected = combo.get()
+        except Exception:
+            return
+
+        if selected and not selected.startswith("("):
+            # [FIX-v55c] Auswahl-Speicherung robuster:
+            #   1. advanced_settings.audio_input_device
+            #   2. save_to_file() (falls vorhanden)
+            #   3. SEPARATE JSON-Datei (Fallback, unabhängig von save_to_file)
+            #   4. _mic_saved_selection (In-Memory, für aktuelle Session)
+            #   5. Logger-Ausgabe zur Diagnose
+
+            # 1. In-Memory (Session)
+            self._mic_saved_selection = selected
+
+            # 2. In advanced_settings
+            try:
+                if hasattr(self, "advanced_settings"):
+                    self.advanced_settings.audio_input_device = selected
+            except Exception as e:
+                _logger.warning("Mikrofon-Auswahl (In-Memory): %s", e)
+
+            # 3. save_to_file (falls implementiert)
+            try:
+                save_fn = getattr(self.advanced_settings, "save_to_file", None)
+                if callable(save_fn):
+                    save_fn()
+            except Exception as e:
+                _logger.debug("Mikrofon-Auswahl (save_to_file): %s", e)
+
+            # 4. SEPARATE JSON-Datei (persistent, unabhängig von Settings)
+            try:
+                import json as _json55
+                from pathlib import Path as _P55
+                _state_file = _P55.home() / ".config" / "dragonwhisperer" / "mic_selection.json"
+                _state_file.parent.mkdir(parents=True, exist_ok=True)
+                _data = {}
+                if _state_file.exists():
+                    try:
+                        _data = _json55.loads(_state_file.read_text(encoding="utf-8"))
+                    except Exception:
+                        _data = {}
+                _data["audio_input_device"] = selected
+                _data["timestamp"] = __import__("time").time()
+                _state_file.write_text(
+                    _json55.dumps(_data, indent=2),
+                    encoding="utf-8",
+                )
+                _logger.error(
+                    "🎤 Mikrofon-Auswahl gespeichert: %s (JSON + Settings)",
+                    selected,
+                )
+            except Exception as e:
+                _logger.debug("Mikrofon-Auswahl (JSON): %s", e)
+
+            # 5. Diagnose
+            _logger.info("🎤 Mikrofon-Auswahl geändert → %s", selected)
+
+    def _get_selected_mic_device(self):
+        """Gibt den device_index des ausgewählten Mikrofons zurück."""
+        combo = getattr(self, "_mic_device_combo", None)
+        indices = getattr(self, "_mic_device_indices", [])
+        if combo is None or not indices:
+            return None
+        try:
+            idx = combo.current()
+            if 0 <= idx < len(indices):
+                return indices[idx]
+        except Exception:
+            pass
+        return None
+
+    def _on_mic_test_clicked(self):
+        """[FIX-v54] Mikrofon-Test: 3s Aufnahme, zeigt dBFS + Geräte-Diagnose.
+
+        Probiert alle Geräte-Kandidaten (direkt + pulse/pipewire/default)
+        durch, wie es auch MicLive macht. Zeigt:
+          - Welches Gerät gewählt wurde (Combobox)
+          - Welches Gerät tatsächlich geöffnet wurde
+          - dBFS-Wert + Bewertung
+          - Warnung bei Mismatch (z. B. "Arctis gewählt, pulse → internes Mic")
+        """
+        import logging
+        import threading
+        import sys as _sys
+        _logger = logging.getLogger("dragon")
+
+        def _safe_status(text, level="info"):
+            """[FIX-v54] Sichere Status-Methode (Fallback-Chain)."""
+            try:
+                fn = getattr(self, "_set_status", None)
+                if callable(fn):
+                    try:
+                        fn(text, level)
+                        return
+                    except TypeError:
+                        fn(text)
+                        return
+            except Exception:
+                pass
+            try:
+                lbl = getattr(self, "status_label", None)
+                if lbl is not None and lbl.winfo_exists():
+                    lbl.config(text=text)
+                    return
+            except Exception:
+                pass
+            try:
+                fn2 = getattr(self, "_show_status", None)
+                if callable(fn2):
+                    fn2(text)
+                    return
+            except Exception:
+                pass
+            _logger.info("Status: %s", text)
+
+        def _worker():
+            # [FIX-v55c] Test-Flag setzen → Mute-Detection im VU-CB
+            #   wird während des Tests unterdrückt (Test hat eigene Bewertung)
+            self._mic_test_active = True
+            try:
+                import sounddevice as sd
+                import numpy as _np
+
+                device_idx = self._get_selected_mic_device()
+                if device_idx is None:
+                    _logger.error("🎙️ Test: Kein Gerät ausgewählt")
+                    _safe_status("❌ Kein Gerät ausgewählt", "error")
+                    return
+
+                try:
+                    _dinfo = sd.query_devices(device_idx)
+                    _rate = int(_dinfo.get("default_samplerate", 48000))
+                    _dname = _dinfo.get("name", "?")
+                except Exception as e:
+                    _logger.error("🎙️ Test: Geräteinfo: %s", e)
+                    return
+
+                _logger.error(
+                    "🎙️ Test startet: %s (Idx %d, %d Hz) – 3s Aufnahme...",
+                    _dname, device_idx, _rate,
+                )
+                _safe_status(f"🎙️ Test läuft: {_dname} (3s)...", "info")
+
+                _dur = 3.0
+                _candidates = [
+                    {"device": device_idx, "rate": _rate, "channels": 2,
+                     "label": f"{_dname} (direkt ALSA)", "kind": "direct"},
+                    {"device": device_idx, "rate": _rate, "channels": 1,
+                     "label": f"{_dname} (direkt ALSA, mono)", "kind": "direct"},
+                ]
+                if _sys.platform.startswith("linux"):
+                    for _p in ("pulse", "pipewire", "default"):
+                        _candidates.append({
+                            "device": _p, "rate": 48000, "channels": 2,
+                            "label": f"Bridge '{_p}'", "kind": "bridge",
+                        })
+
+                _rec = None
+                _used = None
+                _last_err = None
+                for _cand in _candidates:
+                    try:
+                        _n = int(_cand["rate"] * _dur)
+                        _rec = sd.rec(
+                            _n,
+                            samplerate=_cand["rate"],
+                            channels=_cand["channels"],
+                            dtype="int16",
+                            device=_cand["device"],
+                            blocking=True,
+                        )
+                        _used = _cand
+                        _logger.error(
+                            "🎙️ Test: Kandidat OK: %s (%s, %d Hz, %d ch)",
+                            _cand["label"], _cand["kind"],
+                            _cand["rate"], _cand["channels"],
+                        )
+                        break
+                    except Exception as _ce:
+                        _last_err = _ce
+                        _logger.debug(
+                            "🎙️ Test: Kandidat %s fehlgeschlagen: %s",
+                            _cand["label"], _ce,
+                        )
+                        continue
+
+                if _rec is None:
+                    _logger.error(
+                        "🎙️ Test: Alle Kandidaten fehlgeschlagen: %s", _last_err
+                    )
+                    _safe_status("❌ Test fehlgeschlagen (alle Geräte)", "error")
+                    return
+
+                try:
+                    _mono = _rec.astype(_np.float32).mean(axis=1)
+                    _rms = float(_np.sqrt(_np.mean(_mono * _mono)))
+                    if _rms > 0:
+                        _dbfs = 20.0 * _np.log10(_rms / 32768.0)
+                    else:
+                        _dbfs = -100.0
+                except Exception as e:
+                    _logger.error("🎙️ Test: RMS-Berechnung: %s", e)
+                    return
+
+                # [FIX-v55c] Mismatch-Warnung nur wenn Test mit direktem
+                #   Device-ALSA FEHLGESCHLAGEN ist. Wenn pulse genauso
+                #   funktioniert (dBFS ist gut), ist der Mismatch egal –
+                #   MicLive nutzt sowieso pulse.
+                _mismatch = ""
+                _used_direct = _used["kind"] == "direct"
+                _fallback_to_bridge = _used["kind"] == "bridge"
+
+                if _fallback_to_bridge:
+                    # Bridge wurde genutzt – direkt ist gescheitert
+                    #   Nur Info (kein Warn), weil Test erfolgreich
+                    _logger.info(
+                        "🎙️ Test: Direktes ALSA für '%s' fehlgeschlagen – "
+                        "Bridge '%s' verwendet (funktioniert).",
+                        _dname[:30], _used["label"],
+                    )
+                    _mismatch = f"(via {_used['label']})"
+                else:
+                    # Direktes ALSA funktioniert – super
+                    _logger.info(
+                        "🎙️ Test: Direktes ALSA für '%s' OK – kein Fallback nötig",
+                        _dname[:30],
+                    )
+
+                if _dbfs > -6.0:
+                    _grade = "🔴 ÜBERSTEUERT"
+                elif _dbfs > -30.0:
+                    _grade = "🟢 OPTIMAL"
+                elif _dbfs > -45.0:
+                    _grade = "🟡 OK"
+                elif _dbfs > -55.0:
+                    _grade = "🟠 LEISE"
+                else:
+                    _grade = "⚫ STUMM/MUTE"
+
+                _logger.error(
+                    "🎙️ Test-Ergebnis: %s | dBFS=%.1f | RMS=%.1f | Used=%s",
+                    _grade, _dbfs, _rms, _used["label"],
+                )
+
+                def _show_result():
+                    _th = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+                    _lbl = getattr(self, "_mic_load_label", None)
+                    if _lbl is not None:
+                        try:
+                            _lbl.config(
+                                text=f"🎙️ {_grade} | {_dbfs:+.0f} dB",
+                                fg=_th.SUCCESS if _dbfs > -30 else _th.WARNING,
+                            )
+                        except Exception:
+                            pass
+                    _msg = f"🎙️ Test: {_grade} | dBFS={_dbfs:+.1f}"
+                    if _mismatch:
+                        _msg += f" | {_mismatch[:80]}"
+                    _safe_status(
+                        _msg,
+                        "success" if _dbfs > -30 else "warning",
+                    )
+
+                try:
+                    _safe = getattr(self, "_safe_after", None)
+                    if callable(_safe):
+                        _safe(0, _show_result)
+                    else:
+                        _show_result()
+                except Exception:
+                    pass
+
+            except ImportError:
+                _logger.error("🎙️ Test: sounddevice nicht verfügbar")
+                _safe_status("❌ sounddevice nicht verfügbar", "error")
+            except Exception as e:
+                _logger.error("🎙️ Test: Fehler: %s", e, exc_info=True)
+                _safe_status(f"❌ Test fehlgeschlagen: {e}", "error")
+            finally:
+                # [FIX-v55c] Test-Flag zurücksetzen (auch bei Exception)
+                self._mic_test_active = False
+
+        threading.Thread(
+            target=_worker,
+            name="DW-MicTest",
+            daemon=True,
+        ).start()
+
+    def _safe_mic_status(self, text, level="info"):
+        """[FIX-v54] Sichere Status-Methode für Mikrofon-Nachrichten.
+
+        Fallback-Chain: _set_status → status_label → _show_status → Log.
+        """
+        import logging
+        _logger = logging.getLogger("dragon")
+        try:
+            fn = getattr(self, "_set_status", None)
+            if callable(fn):
+                try:
+                    fn(text, level)
+                    return
+                except TypeError:
+                    fn(text)
+                    return
+        except Exception:
+            pass
+        try:
+            lbl = getattr(self, "status_label", None)
+            if lbl is not None and lbl.winfo_exists():
+                lbl.config(text=text)
+                return
+        except Exception:
+            pass
+        try:
+            fn2 = getattr(self, "_show_status", None)
+            if callable(fn2):
+                fn2(text)
+                return
+        except Exception:
+            pass
+        _logger.info("Status: %s", text)
+
+    def _preflight_microphone_check(self) -> tuple[bool, list[str]]:
+        """[FIX-v55] Pre-Flight-Check vor MicLive-Start.
+
+        Prüft in 5 Punkten, ob die Mikrofon-Aufnahme starten kann:
+          1. Gerät in Combobox ausgewählt
+          2. AudioProcessor initialisiert
+          3. Transcription-Engine vorhanden
+          4. Whisper-Modell geladen + funktional
+          5. Mikrofon nicht bereits aktiv (kein Doppel-Start)
+
+        Returns:
+            (ok, issues) – ok=True wenn alle Checks bestanden,
+            issues=Liste von Klartext-Meldungen bei Problemen.
+        """
+        import logging
+        _logger = logging.getLogger("dragon")
+        _issues = []
+
+        # 1. Geräteauswahl
+        _dev = self._get_selected_mic_device()
+        if _dev is None:
+            _issues.append(
+                "Kein Mikrofon in der Combobox ausgewählt – "
+                "bitte ein Gerät wählen"
+            )
+
+        # 2. AudioProcessor
+        _ap = getattr(self, "audio_processor", None)
+        if _ap is None:
+            _issues.append(
+                "AudioProcessor nicht initialisiert – "
+                "bitte Skript neu starten"
+            )
+            return (False, _issues)
+
+        # 3. Transcription-Engine
+        _te = getattr(_ap, "transcription_engine", None)
+        if _te is None:
+            _te = getattr(_ap, "_transcription_engine", None)
+        if _te is None:
+            _issues.append(
+                "Whisper-Engine nicht geladen – "
+                "bitte im Hauptfenster ein Modell auswählen"
+            )
+        else:
+            # 4. Modell funktional?
+            # [FIX-v55b] NUR WARNUNG, KEIN BLOCK.
+            #   Grund: Beim ersten MicLive-Start ist noch kein Modell
+            #   geladen. Das Laden passiert erst IN start_microphone_processing
+            #   (FIX-v41/v51). Pre-Flight-Block würde den Load-Flow verhindern.
+            try:
+                _is_func = (
+                    _te.is_functional()
+                    if hasattr(_te, "is_functional")
+                    else True
+                )
+                if not _is_func:
+                    _logger.warning(
+                        "🎤 Pre-Flight: Whisper-Modell aktuell nicht funktional – "
+                        "wird beim Stream-Start geladen (start_microphone_processing)"
+                    )
+                    # NICHT zu _issues hinzufügen!
+            except Exception as _e:
+                _logger.debug("[PREFLIGHT] is_functional-Prüfung: %s", _e)
+
+        # 5. Nicht bereits aktiv
+        if getattr(_ap, "_mic_active", False):
+            _issues.append(
+                "Mikrofon-Aufnahme läuft bereits – "
+                "bitte zuerst stoppen (MicLive-Button)"
+            )
+
+        # 6. Mute-Verdacht
+        # [FIX-v55b] NUR WARNUNG, KEIN BLOCK.
+        #   Grund: Ein alter dBFS-Wert aus einer früheren Session (z. B.
+        #   als das Mic noch gemutet war) darf den Neustart nicht blockieren.
+        #   Der VU-CB-Handler warnt dann WÄHREND des Streams, wenn es
+        #   wirklich noch stumm ist.
+        _last_dbfs = getattr(_ap, "_mic_level_dbfs", None)
+        if _last_dbfs is not None and _last_dbfs < -55.0:
+            _logger.warning(
+                "🎤 Pre-Flight: Letzter dBFS-Wert niedrig (%.0f) – "
+                "könnte stumm sein. Prüfe Mute-Taster / Linux-Mute. "
+                "Der VU-CB-Handler warnt dann während des Streams.",
+                _last_dbfs,
+            )
+            # NICHT zu _issues hinzufügen!
+
+        return (len(_issues) == 0, _issues)
+
+    def _on_mic_live_toggle(self):
+        """Startet/stoppt die Mikrofon-Aufnahme (Toggle)."""
+        import logging
+        _logger = logging.getLogger("dragon")
+        theme = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+
+        def _set_status(text, stype="info"):
+            try:
+                _set_fn = getattr(self, "_set_status", None)
+                if callable(_set_fn):
+                    _set_fn(text, stype)
+                    return
+            except Exception:
+                pass
+            try:
+                lbl = getattr(self, "status_label", None)
+                if lbl is not None and hasattr(lbl, "config"):
+                    lbl.config(text=text)
+            except Exception:
+                pass
+
+        ap = getattr(self, "audio_processor", None)
+        if ap is None:
+            _set_status("❌ AudioProcessor nicht verfügbar", "error")
+            return
+
+        if not getattr(self, "_mic_active", False):
+            # ── Start ────────────────────────────────────────────────
+            # [FIX-v55] Pre-Flight Check
+            _pf_ok, _pf_issues = self._preflight_microphone_check()
+            if not _pf_ok:
+                _logger.warning(
+                    "🎤 MicLive-Start abgebrochen – Pre-Flight fehlgeschlagen"
+                )
+                _msg = "⚠️ MicLive-Start nicht möglich: " + " | ".join(_pf_issues)
+                _set_status(_msg[:200], "warning")
+                for _issue in _pf_issues:
+                    _logger.error("🎤 Pre-Flight: %s", _issue)
+                return
+            # [FIX-v55c] Flags zurücksetzen für neuen Stream
+            self._mic_mute_warned = False
+            self._mic_loudness_warned = False
+            self._mic_test_active = False
+
+            _logger.info("🎤 Pre-Flight OK – starte Mikrofon-Aufnahme")
+
+            # Prüfen: kein URL-Stream aktiv
+            try:
+                ap_state = getattr(ap, "_state", None)
+                state_name = getattr(ap_state, "name", str(ap_state)) if ap_state is not None else "UNKNOWN"
+            except Exception:
+                state_name = "UNKNOWN"
+
+            if state_name not in ("IDLE", "ERROR"):
+                _set_status(
+                    "⚠️ Bitte zuerst den URL-Stream stoppen (State: %s)" % state_name,
+                    "warning",
+                )
+                return
+
+            device_idx = self._get_selected_mic_device()
+            _logger.info("🎤 MicLive-Start: device_idx=%s", device_idx)
+
+            success = False
+            try:
+                success = ap.start_microphone_processing(device_idx)
+            except Exception as e:
+                _logger.error("🎤 start_microphone_processing: %s", e, exc_info=True)
+
+            if success:
+                self._mic_active = True
+                btn = getattr(self, "mic_live_btn", None)
+                if btn is not None:
+                    try:
+                        btn.config(
+                            text="⏹ MicLive",
+                            bg=theme.ERROR,
+                            activebackground=theme.ERROR,
+                        )
+                    except Exception:
+                        pass
+                lbl = getattr(self, "_mic_status_label", None)
+                if lbl is not None:
+                    try:
+                        lbl.config(text="🎤 Aufnahme läuft...", fg=theme.SUCCESS)
+                    except Exception:
+                        pass
+                _set_status("🎤 Mikrofon-Aufnahme läuft", "success")
+            else:
+                _set_status(
+                    "❌ Mikrofon-Aufnahme konnte nicht gestartet werden",
+                    "error",
+                )
+        else:
+            # ── Stop ─────────────────────────────────────────────────
+            _logger.info("🎤 MicLive-Stop")
+            success = False
+            try:
+                success = ap.stop_microphone_processing()
+            except Exception as e:
+                _logger.error("🎤 stop_microphone_processing: %s", e, exc_info=True)
+
+            if success:
+                self._mic_active = False
+                btn = getattr(self, "mic_live_btn", None)
+                if btn is not None:
+                    try:
+                        btn.config(
+                            text="🎤 MicLive",
+                            bg=theme.BG_TERTIARY,
+                            activebackground=theme.DRAGON_GREEN_LIGHT,
+                        )
+                    except Exception:
+                        pass
+                lbl = getattr(self, "_mic_status_label", None)
+                if lbl is not None:
+                    try:
+                        lbl.config(text="⏹ Gestoppt", fg=theme.TEXT_SECONDARY)
+                    except Exception:
+                        pass
+                _set_status("⏹ Mikrofon-Aufnahme gestoppt", "info")
+
+                # [FIX-v51] Status-Label: "Bereit" wenn _mic_ready, sonst "⏳ Lädt..."
+                _ll50 = getattr(self, "_mic_load_label", None)
+                if _ll50 is not None:
+                    try:
+                        _ready51 = getattr(self, "_mic_ready", False)
+                        if _ready51:
+                            _ll50.config(text="Bereit", fg=theme.TEXT_SECONDARY)
+                        else:
+                            _ll50.config(text="⏳ Lädt...", fg=theme.WARNING)
+                    except Exception:
+                        pass
+                if getattr(self, "_mic_vu_canvas", None) is not None:
+                    try:
+                        self._mic_vu_canvas.coords(
+                            self._mic_vu_bar, 0, 0, 0, 14
+                        )
+                    except Exception:
+                        pass
+                if getattr(self, "_mic_vu_label", None) is not None:
+                    try:
+                        self._mic_vu_label.config(
+                            text="-∞ dB", fg=theme.TEXT_SECONDARY
+                        )
+                    except Exception:
+                        pass
+
+    # ══════════════════════════════════════════════════════════════════
+    # ENDE MIKROFON-GUI
+    # ══════════════════════════════════════════════════════════════════
+
+    def _update_mic_vu_state(self, dbfs: float, chunks: int, active: bool) -> None:
+        """[FIX-v50] Aktualisiert VU-Meter + Status-Label (Single-Update).
+
+        Wird per _safe_after(0, ...) aus dem Mikrofon-Callback aufgerufen –
+        alle 100ms. Kein Loop, damit Exceptions nicht die Anzeige einfrieren.
+
+        Args:
+            dbfs: Aktueller Pegel in dBFS (-100 bis 0).
+            chunks: Anzahl bisher verarbeiteter Chunks.
+            active: True wenn Mikrofon-Aufnahme läuft.
+        """
+        import logging
+        _logger = logging.getLogger("dragon")
+        try:
+            _theme = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+
+            # ── Farb-Logik ──────────────────────────────────────────
+            if dbfs > -6.0:
+                _color = _theme.ERROR  # rot – Übersteuerung
+            elif dbfs > -30.0:
+                _color = _theme.SUCCESS  # grün – optimal
+            else:
+                _color = _theme.TEXT_SECONDARY  # grau – zu leise
+
+            # ── VU-Meter (Rechteck) ─────────────────────────────────
+            if getattr(self, "_mic_vu_canvas", None) is not None:
+                try:
+                    if dbfs <= -60.0:
+                        _width = 0
+                    elif dbfs >= 0.0:
+                        _width = 120
+                    else:
+                        _width = int((dbfs + 60.0) / 60.0 * 120.0)
+                    self._mic_vu_canvas.coords(
+                        self._mic_vu_bar, 0, 0, _width, 14
+                    )
+                    self._mic_vu_canvas.itemconfig(self._mic_vu_bar, fill=_color)
+                except Exception:
+                    pass
+
+            # ── dB-Label ────────────────────────────────────────────
+            if getattr(self, "_mic_vu_label", None) is not None:
+                try:
+                    if dbfs <= -60.0:
+                        _txt = "-∞ dB"
+                    else:
+                        _txt = f"{dbfs:+.0f} dB"
+                    self._mic_vu_label.config(
+                        text=_txt,
+                        fg=_color if dbfs > -6 else _theme.TEXT_SECONDARY,
+                    )
+                except Exception:
+                    pass
+
+            # ── Status-Label (5 Zustände mit _mic_ready) ────────────
+            if getattr(self, "_mic_load_label", None) is not None:
+                try:
+                    _ll = self._mic_load_label
+                    _ready51 = getattr(self, "_mic_ready", False)
+
+                    if not _ready51:
+                        # Noch nicht bereit → "⏳ Lädt..."
+                        _ll.config(text="⏳ Lädt...", fg=_theme.WARNING)
+                    elif not active:
+                        # Mikrofon gestoppt + bereit
+                        _ll.config(text="Bereit", fg=_theme.TEXT_SECONDARY)
+                    elif chunks == 0:
+                        # Aufnahme läuft, aber noch keine Chunks
+                        _ll.config(text="⏳ Lädt...", fg=_theme.WARNING)
+                    elif dbfs > -50.0:
+                        # Chunks kommen + Pegel ok
+                        _ll.config(text="🎤 Aktiv", fg=_theme.SUCCESS)
+                    else:
+                        # Chunks kommen, aber sehr leise
+                        _ll.config(text="🔇 Leise", fg=_theme.WARNING)
+                except Exception:
+                    pass
+        except Exception as _e:
+            _logger.debug("VU-State-Update: %s", _e)
+
     def _init_signal_and_timers(self) -> None:
         """Registriert Signal‑Handler, Tastenkürzel und startet periodische Timer."""
         if hasattr(self, "_register_signal_handlers"):
@@ -107471,9 +116631,24 @@ class DragonWhispererGUI:
         threading.Thread(target=_load, daemon=True, name="ModelListLoader").start()
 
     def _update_model_combo(self, models: list[str]) -> None:
-        """Aktualisiert die Modell‑ComboBox im Hauptthread."""
+        """Aktualisiert die Modell‑ComboBox im Hauptthread.
+
+        ▼ FIX: Wenn das Display-System aktiv ist (_model_display_var existiert),
+        nutzen wir get_model_display_entries() statt der rohen Model-Namen.
+        Sonst würden die 6 Kategorien durch eine alphabetische Liste ersetzt.
+        """
         try:
             if hasattr(self, "model_combo") and self.model_combo is not None:
+                if hasattr(self, "_model_display_var"):
+                    # Display-System aktiv — Kategorien beibehalten
+                    _display_values, _ = get_model_display_entries()
+                    self.model_combo["values"] = _display_values
+                    logger.debug(
+                        "Modell-ComboBox mit Kategorien aktualisiert: %d Werte",
+                        len(_display_values),
+                    )
+                    return
+                # Klassischer Pfad (falls Display-System nicht aktiv)
                 self.model_combo["values"] = models
                 current = self.model_var.get()
                 if current not in models and models:
@@ -108191,6 +117366,9 @@ class DragonWhispererGUI:
             _lock = _th.RLock()
             self._overlap_strip_lock = _lock
 
+        # PATCH OVERLAP-STRIP-RATIO: Reset vor jeder Auswertung
+        self._overlap_last_strip_ratio = 0.0
+
         if not text:
             return text
 
@@ -108216,15 +117394,27 @@ class DragonWhispererGUI:
                     best = n
 
             if best == 0:
-                if len(new_w) >= _MIN_WORDS and len(new_w) <= len(prev_w):
-                    _n = len(new_w)
-                    for _i in range(len(prev_w) - _n + 1):
-                        if prev_w[_i:_i + _n] == new_w:
+                # PATCH STRIP-WORD-OVERLAP-SHORT (Marker 20)
+                # Kurz-Subset-Match (1-2 Woerter) nur mit Laengen-Filter,
+                # damit legitime kurze Antworten ("Ja.", "Gut.") nicht
+                # faelschlich gestrippt werden.
+                #   * 1 Wort  -> nur strippen wenn len >= 6 ("zerlegen.")
+                #   * 2 Woerter -> nur strippen wenn beide >= 3 Zeichen
+                _m20_n_new = len(new_w)
+                _m20_short_ok = (
+                    (_m20_n_new == 1 and len(new_w[0]) >= 6)
+                    or (_m20_n_new == 2 and all(len(w) >= 3 for w in new_w))
+                )
+                if ((_m20_n_new >= _MIN_WORDS or _m20_short_ok)
+                        and _m20_n_new <= len(prev_w)):
+                    _m20_n = _m20_n_new
+                    for _m20_i in range(len(prev_w) - _m20_n + 1):
+                        if prev_w[_m20_i:_m20_i + _m20_n] == new_w:
                             logger.debug(
-                                "[OVERLAP-STRIP] slot=%s subset words=%d "
-                                "new_head=%r",
-                                slot, _n,
-                                " ".join(new_w[:8]),
+                                "[OVERLAP-STRIP-SHORT] slot=%s subset "
+                                "words=%d new_head=%r short=%s",
+                                slot, _m20_n,
+                                " ".join(new_w[:8]), _m20_short_ok,
                             )
                             return ""
                 setattr(self, _ATTR, text)
@@ -108255,6 +117445,13 @@ class DragonWhispererGUI:
                 " ".join(prev_w[-best:]),
                 " ".join(new_w[:best]),
             )
+
+            # PATCH OVERLAP-STRIP-RATIO: Anteil der gestrippten Wörter,
+            # damit der Caller den Start-Timestamp proportional verschiebt.
+            try:
+                self._overlap_last_strip_ratio = float(best) / max(1, len(new_w))
+            except Exception:
+                self._overlap_last_strip_ratio = 0.0
 
             setattr(self, _ATTR, stripped)
             return stripped
@@ -108353,6 +117550,30 @@ class DragonWhispererGUI:
                 except Exception as e:
                     logger.error(f"[{call_id}] Konvertierung fehlgeschlagen: {e}")
                     return
+
+            # PATCH DROP-BEYOND-CAP: Whisper halluziniert am Video-Ende
+            # oft Segmente jenseits der echten Dauer (Beispiel: start=20.0
+            # bei 15s-Video, "I-request ko yun", "Depende sa approver").
+            # Die _clamp_segment_to_hard_cap() klemmt start/end zwar auf
+            # cap, aber der Widget-Pfad nutzt teils die Original-Objekte
+            # mit unveränderten Timestamps. Hier verwerfen wir solche
+            # Segmente zentral, bevor der Payload gebaut wird.
+            if start is not None:
+                _cap = None
+                _ap = getattr(self, "audio_processor", None)
+                if _ap is not None:
+                    _cap = getattr(_ap, "_hard_cap", None)
+                if _cap is not None:
+                    try:
+                        if float(start) >= float(_cap):
+                            if debug_level >= 3:
+                                logger.debug(
+                                    f"[{call_id}] Drop beyond-cap segment "
+                                    f"(start={start:.3f} >= cap={_cap:.3f})",
+                                )
+                            return
+                    except (TypeError, ValueError):
+                        pass
 
             cleaned = raw_text.strip()
             if not cleaned:
@@ -108485,6 +117706,32 @@ class DragonWhispererGUI:
                         f"Overlap – ueberspringe",
                     )
                 return
+
+            # PATCH OVERLAP-STRIP-RATIO: Wenn ein Overlap-Praefix entfernt
+            # wurde, verschiebe start proportional zum gestrippten Anteil.
+            # Beispiel: Text 'A B C D' -> 'C D' (ratio=0.5); start=0.05,
+            # end=11.85 -> neuer start = 0.05 + 11.80 * 0.5 = 5.95.
+            _strip_ratio = getattr(self, "_overlap_last_strip_ratio", 0.0)
+            if (
+                _strip_ratio > 0.0
+                and start is not None
+                and end is not None
+            ):
+                try:
+                    _s_f = float(start)
+                    _e_f = float(end)
+                    _dur = _e_f - _s_f
+                    if _dur > 0.0 and _strip_ratio < 1.0:
+                        _old_start = start
+                        start = _s_f + _dur * _strip_ratio
+                        if debug_level >= 3:
+                            logger.debug(
+                                f"[{call_id}] Overlap-Strip: start "
+                                f"{_old_start:.3f} -> {start:.3f} "
+                                f"(ratio={_strip_ratio:.2f})",
+                            )
+                except (TypeError, ValueError):
+                    pass
         except Exception as _ov_exc:
             logger.debug(f"[{call_id}] overlap-strip Fehler: {_ov_exc}")
 
@@ -113162,8 +122409,16 @@ class DragonWhispererGUI:
                         f"({_reason}) → Fallback auf Uhrzeit",
                     )
         else:
-            prefix = f"[{datetime.now().strftime('%H:%M:%S')}] "
-            _format_kind = "absolute"
+            # P11-P2f-A: use video-time whenever available, not only in
+            # subtitle mode. Wall-clock only as last-resort fallback
+            # (segment without parseable start).
+            if start_f is not None and start_f >= 0.0:
+                prefix = f"[{self._format_timestamp(start_f)}] "
+                _format_kind = "video_single_non_subtitle"
+            else:
+                prefix = f"[{datetime.now().strftime('%H:%M:%S')}] "
+                _format_kind = "absolute_fallback"
+            # END P11-P2f-A
 
         if DEBUG_LEVEL >= 4:
             _preview_max = 60
@@ -113248,10 +122503,12 @@ class DragonWhispererGUI:
         _start_raw = getattr(result, "start", None)
         _format_kind = "absolute"
 
-        if _use_video_time and _start_raw is not None:
+        # P11-P2f-A: video-time whenever start is available, not only
+        # in subtitle mode. Wall-clock only when start is missing.
+        if _start_raw is not None:
             try:
                 timestamp = self._format_timestamp(_start_raw)
-                _format_kind = "video"
+                _format_kind = "video" if _use_video_time else "video_non_subtitle"
             except (TypeError, ValueError) as _exc:
                 timestamp = datetime.now().strftime("%H:%M:%S")
                 _format_kind = "absolute_fallback"
@@ -113264,6 +122521,7 @@ class DragonWhispererGUI:
                     )
         else:
             timestamp = datetime.now().strftime("%H:%M:%S")
+        # END P11-P2f-A-entry
 
         lang_display = LANGUAGE_SHORT_CODES.get(lang, lang[:3].upper())
         _line = f"[{timestamp}] [{lang_display}] {text}\n"
@@ -114065,8 +123323,60 @@ class DragonWhispererGUI:
                 except Exception as _live_exc:
                     _log_warning(f"Synchroner Live-Check fehlgeschlagen: {_live_exc}")
 
+            # ▼▼▼ NEU (Twitch-Live-Erkennung) – Quelle: S15/Bug U ▼▼▼
+            if not is_live and is_twitch:
+                try:
+                    import subprocess as _tw_sub
+
+                    _tw_proc = _tw_sub.run(
+                        ["yt-dlp", "--print", "live_status", url],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    if _tw_proc.returncode == 0:
+                        _tw_status = (_tw_proc.stdout or "").strip().lower()
+                        if _tw_status == "is_live":
+                            is_live = True
+                            _source = "yt-dlp print live_status (is_live)"
+                        elif _tw_status in ("not_live", "was_live", "post_live"):
+                            _source = f"yt-dlp print live_status ({_tw_status})"
+                        _log_step(
+                            "VALIDATE",
+                            f"Twitch live_status: {_tw_status!r}",
+                        )
+                except Exception as _tw_exc:
+                    _log_warning(f"Twitch Live-Check fehlgeschlagen: {_tw_exc}")
+            # ▲▲▲ ENDE Twitch-Live-Erkennung ▲▲▲
+
+            # [FIX-v36] TikTok-Live-Erkennung
+            #   TikTok-Seiten-URLs (tiktok.com/@user/live) enthalten /live,
+            #   aber die extrahierte HLS-URL (tiktokcdn.com) NICHT.
+            #   Beide sollen als live erkannt werden.
+            if not is_live and (
+                "tiktok.com" in url.lower()
+                or "tiktokcdn" in url.lower()
+                or "tiktokv.com" in url.lower()
+            ):
+                is_live = True
+                _source = "tiktok-erkennung"
+                _log_step(
+                    "VALIDATE",
+                    f"TikTok-Live erkannt via URL: {url[:80]}",
+                )
+            # ▲▲▲ ENDE TikTok-Live-Erkennung ▲▲▲
+
+            # ── Fallback: URL-Heuristik ──────────────────────────────────────
             if not is_live:
-                is_live = "/live" in url or "live=1" in url
+                # ttvnw.net = Twitch-HLS-CDN → nur bei aktiven Live-Streams
+                # liefert yt-dlp -g eine solche URL. Also: wenn die URL von dort
+                # kommt, ist der Stream definitiv live.
+                is_live = (
+                    "/live" in url
+                    or "live=1" in url
+                    or "ttvnw.net" in url.lower()
+                )
                 _source = "url_heuristik"
         else:
             _source = "parameter"
@@ -114087,15 +123397,15 @@ class DragonWhispererGUI:
         #   im Sinne des Direct-Modus — die Playlist wächst kontinuierlich
         #   und muss vom Reader nachgeladen werden. Direct-Modus liest sie
         #   einmalig → Stream stirbt nach ~2 min. Pipe-Modus behebt das.
-        if is_twitch and is_direct_url:
-            _log_warning(
-                "Twitch-HLS als direkte Audio-URL übergeben – erzwinge Pipe-Modus"
-            )
-            is_direct_url = False
-            _log_step(
-                "FALLBACK",
-                "✅ Twitch: is_direct_url auf False gesetzt (Pipe-Modus)",
-            )
+#        if is_twitch and is_direct_url:
+#            _log_warning(
+#                "Twitch-HLS als direkte Audio-URL übergeben – erzwinge Pipe-Modus"
+#            )
+#            is_direct_url = False
+#            _log_step(
+#                "FALLBACK",
+#                "✅ Twitch: is_direct_url auf False gesetzt (Pipe-Modus)",
+#            )
 
         ap = getattr(self, "audio_processor", None)
         if ap is None:
@@ -114392,7 +123702,13 @@ class DragonWhispererGUI:
                             "stream_info_updated",
                             {
                                 "title": info.get("title", "Unbekannter Titel"),
-                                "channel": info.get("uploader", "Unbekannter Kanal"),
+                                # PATCH CHANNEL-PREFER-HANDLE-EVENT
+                                "channel": (
+                                    info.get("uploader_id")
+                                    if isinstance(info.get("uploader_id"), str)
+                                    and info.get("uploader_id", "").startswith("@")
+                                    else info.get("uploader", "Unbekannter Kanal")
+                                ),
                                 "duration": info.get("duration", 0),
                             },
                         )
@@ -114425,9 +123741,125 @@ class DragonWhispererGUI:
         success = False
         final_error = None
         used_mode = "direct" if is_direct_url else "pipe"
+        # [FIX-v19] original_url intelligent aus übergeordneten Quellen
+        #   Wenn url eine HLS-URL ist (ttvnw.net, .m3u8, googlevideo),
+        #   suche die originale Seiten-URL in diversen Attributen.
+        _orig_url_v19 = url
+        _vl_v19 = url.lower()
+        # [FIX-v23] self._original_stream_url DIREKT prüfen
+        #   (Die Schleife weiter unten durchsucht alte Attribute;
+        #   _original_stream_url fehlt in der Liste – direkt prüfen
+        #   ist sicherer und schneller.)
+        try:
+            _local_orig_v23 = getattr(self, "_original_stream_url", None)
+            if (
+                _local_orig_v23
+                and isinstance(_local_orig_v23, str)
+                and _local_orig_v23 != url
+                and "ttvnw.net" not in _local_orig_v23.lower()
+                and ".m3u8" not in _local_orig_v23.lower()
+            ):
+                _orig_url_v19 = _local_orig_v23
+                # [FIX-v34] FIX-v23-Log: ERROR → DEBUG
+                logger.debug(
+                    f"[START-AP][FIX-v23] original_url direkt aus "
+                    f"self._original_stream_url: "
+                    f"{_local_orig_v23[:80]}"
+                )
+        except Exception as _e23:
+            pass
+        # [FIX-v22] Diagnose + globaler Fallback
+        try:
+            _log_v22 = __import__("logging").getLogger("dragon")
+            _global_orig = globals().get("_DW_LAST_ORIGINAL_URL")
+            _local_orig = getattr(self, "_original_stream_url", None)
+            # [FIX-v34] FIX-v22-Diagnose: ERROR → DEBUG
+            _log_v22.debug(
+                f"[START-AP][FIX-v22] Diagnose: "
+                f"id(self)={id(self)}, "
+                f"self._original_stream_url={_local_orig!r}, "
+                f"globals._DW_LAST_ORIGINAL_URL={_global_orig!r}"
+            )
+            # Fallback: global nutzen, wenn lokal fehlt
+            if (
+                not _local_orig
+                and _global_orig
+                and isinstance(_global_orig, str)
+                and _global_orig != url
+                and "ttvnw.net" not in _global_orig.lower()
+                and ".m3u8" not in _global_orig.lower()
+            ):
+                self._original_stream_url = _global_orig
+                _log_v22.error(
+                    f"[START-AP][FIX-v22] self._original_stream_url "
+                    f"aus globals gesetzt: {_global_orig[:80]}"
+                )
+        except Exception as _e22:
+            pass
+        # [FIX-v22] ENDE
+
+        if (
+            "ttvnw.net" in _vl_v19
+            or ".m3u8" in _vl_v19
+            or "googlevideo.com" in _vl_v19
+        ):
+            # Suche in diversen Attributen
+            for _attr_v19 in (
+                "_original_twitch_url",
+                "_original_source_url",
+                "_current_url",
+                "_original_url",
+                "current_url",
+                "_source_url",
+                "_input_url",
+            ):
+                _cand_v19 = getattr(self, _attr_v19, None)
+                if (
+                    _cand_v19
+                    and isinstance(_cand_v19, str)
+                    and _cand_v19 != url
+                    and "ttvnw.net" not in _cand_v19.lower()
+                    and ".m3u8" not in _cand_v19.lower()
+                ):
+                    _orig_url_v19 = _cand_v19
+                    logger.error(
+                        f"[START-AP][FIX-v19] original_url aus " 
+                        f"self.{_attr_v19}: {_cand_v19[:80]}"
+                    )
+                    break
+            # Prüfe current_stream_info
+            if _orig_url_v19 == url:
+                _si_v19 = getattr(self, "current_stream_info", None)
+                if _si_v19 is not None:
+                    for _si_attr in ("url", "original_url", "webpage_url", "channel_url"):
+                        _si_cand = getattr(_si_v19, _si_attr, None)
+                        if (
+                            _si_cand
+                            and isinstance(_si_cand, str)
+                            and "ttvnw.net" not in _si_cand.lower()
+                            and ".m3u8" not in _si_cand.lower()
+                        ):
+                            _orig_url_v19 = _si_cand
+                            logger.error(
+                                f"[START-AP][FIX-v19] original_url aus "
+                                f"current_stream_info.{_si_attr}: {_si_cand[:80]}"
+                            )
+                            break
+            if _orig_url_v19 == url:
+                logger.error(
+                    f"[START-AP][FIX-v19] ⚠️ Keine Original-URL gefunden – "
+                    f"verwende HLS-URL als Fallback"
+                )
+        else:
+            logger.error(
+                f"[START-AP][FIX-v19] URL ist keine HLS-URL – "
+                f"original_url = url: {url[:80]}"
+            )
+        # [FIX-v19] ENDE
+
         extra_params = {
             "output_queue": getattr(self, "_audio_queue", None),
-            "original_url": url,
+            "original_url": _orig_url_v19,
             "is_live": is_live,
         }
 
@@ -114502,6 +123934,57 @@ class DragonWhispererGUI:
                 )
         except Exception as _pref_exc:
             _log_warning(f"  ⚠️ Nutzer-Präferenz-Übergabe fehlgeschlagen: {_pref_exc}")
+
+        # ▼▼▼ NEU (Bug 2a): FFmpegManager bekommt AudioProcessor-Referenz ▼▼▼
+        #   register_process im FFmpegManager sucht ap über vier Fallbacks
+        #   (self.audio_processor, self._audio_processor, ctx.audio_processor,
+        #   root.audio_processor) und findet keinen – ap bleibt None → Queue
+        #   wird nicht mit AudioProcessor verbunden → Reader-Thread stirbt
+        #   nach 5 s Heartbeat-Timeout ("Queue-verbunden: ❌", "Reader tot").
+        #   Wir injizieren die Referenz direkt, bevor start_processing →
+        #   register_process aufgerufen wird.
+        try:
+            _fm = getattr(self, "ffmpeg_manager", None)
+            if _fm is None:
+                _fm = getattr(self, "_ffmpeg_manager", None)
+            if _fm is not None:
+                _existing = getattr(_fm, "audio_processor", None)
+                if _existing is None:
+                    _fm.audio_processor = ap
+                    _fm._audio_processor = ap
+                    _log_info(
+                        f"🔧 FFmpegManager: audio_processor injiziert "
+                        f"(ID: {id(ap)})"
+                    )
+                elif _existing is not ap:
+                    _log_warning(
+                        f"⚠️ FFmpegManager.audio_processor zeigt auf "
+                        f"{id(_existing)}, gewünscht {id(ap)} – überschreibe"
+                    )
+                    _fm.audio_processor = ap
+                    _fm._audio_processor = ap
+                else:
+                    _log_step(
+                        "DIAG",
+                        f"✅ FFmpegManager hat bereits korrekte ap-Referenz "
+                        f"(ID: {id(ap)})"
+                    )
+            else:
+                _log_warning(
+                    "⚠️ Kein ffmpeg_manager gefunden – Injektion übersprungen"
+                )
+        except Exception as _inj_exc:
+            _log_warning(
+                f"FFmpegManager-Injektion fehlgeschlagen: {_inj_exc}"
+            )
+        # ▲▲▲ ENDE FFmpegManager-Injektion ▲▲▲
+
+        # [FIX-v36] DIAG-1 auf INFO (sichtbar für Diagnose)
+        logger.info(
+            f"[DIAG-1] Rufe ap.start_processing: "
+            f"is_direct_url={is_direct_url}, is_live={is_live}, "
+            f"url={url[:80]}"
+        )
 
         try:
             success = ap.start_processing(
@@ -114665,9 +124148,15 @@ class DragonWhispererGUI:
 
         return False, final_error or error_msg
 
-    def _get_direct_audio_url_fallback(self, url: str, timeout: int = 45) -> str | None:
+    def _get_direct_audio_url_fallback(self, url: str, timeout: int = 120) -> str | None:
         """Holt die direkte Audio-URL mit yt-dlp -g (Fallback, falls
         StreamInfoExtractor keine extract_audio_url hat).
+
+        Timeout: 120s (vorher 45s – TikTok braucht länger).
+        TikTok-Captcha-Umgehung: --cookies-from-browser firefox +
+        --impersonate chrome. Zwei-Pass-Logik:
+          Pass 1: schnell ohne Cookies (für YouTube/Twitch)
+          Pass 2: mit Cookies + Impersonate (für TikTok/Instagram/etc.)
         """
         import subprocess
 
@@ -114680,37 +124169,103 @@ class DragonWhispererGUI:
             )
             return url
 
-        try:
-            logger.debug(f"[AUDIO] 🔍 yt-dlp -g Fallback für {url[:50]}...")
-            cmd = ["yt-dlp", "-f", "bestaudio", "-g", url]
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
+        is_tiktok = "tiktok.com" in url.lower()
+        is_twitch = (
+            "twitch.tv" in url.lower() or "ttvnw.net" in url.lower()
+        )
+        is_youtube = (
+            "youtube.com" in url.lower() or "youtu.be" in url.lower()
+        )
+        # Format-Selektor: bestaudio/best fällt auf Video+Audio zurück,
+        # wenn kein reiner Audio-Stream existiert (z. B. TikTok).
+        format_selector = "bestaudio/best"
+
+        def _run_ytdlp(with_cookies: bool, with_impersonate: bool) -> tuple[int, str, str]:
+            """Führt yt-dlp -g aus und liefert (rc, stdout, stderr)."""
+            cmd = ["yt-dlp", "-f", format_selector, "-g"]
+
+            if with_cookies:
+                browser = getattr(self, "_cookies_browser", "firefox")
+                if (
+                    hasattr(self, "settings")
+                    and self.settings is not None
+                    and hasattr(self.settings, "cookies_browser")
+                ):
+                    browser = self.settings.cookies_browser
+                cmd.extend(["--cookies-from-browser", browser])
+
+            if with_impersonate:
+                # Impersonation (curl_cffi) für TikTok/Instagram – umgeht
+                # TLS-Fingerprint-Blockaden. Für YouTube harmlos.
+                cmd.extend(["--impersonate", "chrome"])
+
+            cmd.append(url)
+
+            logger.debug(f"[AUDIO] 🔍 yt-dlp cmd: {' '.join(cmd[:-1])} <url>")
+
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    check=False,
+                )
+                return proc.returncode, proc.stdout, proc.stderr
+            except subprocess.TimeoutExpired:
+                return -1, "", f"Timeout nach {timeout}s"
+            except Exception as e:
+                return -2, "", f"Exception: {e}"
+
+        # ── Pass 1: ohne Cookies (schnell, für YouTube/Twitch) ────────────
+        rc, stdout, stderr = _run_ytdlp(
+            with_cookies=False,
+            with_impersonate=is_tiktok,
+        )
+
+        if rc == 0:
+            audio_url = stdout.strip().split("\n")[0].strip()
+            if audio_url and audio_url.startswith(("http", "https")):
+                logger.debug(
+                    f"[AUDIO] ✅ yt-dlp -g erfolgreich (Pass 1, ohne Cookies): "
+                    f"{audio_url[:60]}...",
+                )
+                return audio_url
+
+        logger.debug(
+            f"[AUDIO] ⚠️ Pass 1 ohne Cookies fehlgeschlagen (rc={rc}) – "
+            f"versuche Pass 2 mit Cookies+Impersonate",
+        )
+
+        # ── Pass 2: mit Cookies + Impersonate ──────────────────────────────
+        rc2, stdout2, stderr2 = _run_ytdlp(
+            with_cookies=True,
+            with_impersonate=True,
+        )
+
+        if rc2 == 0:
+            audio_url = stdout2.strip().split("\n")[0].strip()
+            if audio_url and audio_url.startswith(("http", "https")):
+                logger.debug(
+                    f"[AUDIO] ✅ yt-dlp -g erfolgreich (Pass 2, mit Cookies): "
+                    f"{audio_url[:60]}...",
+                )
+                return audio_url
+
+        # ── Diagnose: warum beide Passes fehlgeschlagen sind ───────────────
+        if rc == -1 or rc2 == -1:
+            logger.warning(
+                f"[AUDIO] ⚠️ yt-dlp -g Timeout nach {timeout}s "
+                f"(Pass1 rc={rc}, Pass2 rc={rc2})",
             )
-            if result.returncode == 0:
-                audio_url = result.stdout.strip()
-                if audio_url and audio_url.startswith(("http", "https")):
-                    logger.debug(
-                        f"[AUDIO] ✅ yt-dlp -g erfolgreich: {audio_url[:60]}...",
-                    )
-                    return audio_url
-                logger.warning(
-                    f"[AUDIO] ⚠️ yt-dlp -g lieferte keine gültige URL: {audio_url}",
-                )
-            else:
-                logger.warning(
-                    f"[AUDIO] ⚠️ yt-dlp -g fehlgeschlagen (code {result.returncode})",
-                )
-            return None
-        except subprocess.TimeoutExpired:
-            logger.warning(f"[AUDIO] ⚠️ yt-dlp -g Timeout nach {timeout}s")
-            return None
-        except Exception as e:
-            logger.warning(f"[AUDIO] ⚠️ yt-dlp -g Exception: {e}")
-            return None
+        else:
+            err_snippet = (stderr2 or stderr or "unbekannter Fehler").strip()[:200]
+            logger.warning(
+                f"[AUDIO] ⚠️ yt-dlp -g fehlgeschlagen "
+                f"(Pass1 rc={rc}, Pass2 rc={rc2}): {err_snippet}",
+            )
+
+        return None
 
     def _run_audio_processor_with_cleanup(
         self,
@@ -114729,6 +124284,26 @@ class DragonWhispererGUI:
 
         logger = logging.getLogger("dragon")
         debug_level = getattr(self, "debug_level", 0)
+
+        logger.error(
+            f"[DIAG-RUN-AP] _run_audio_processor_with_cleanup AUFGERUFEN: "
+            f"url={url[:80]!r}, model_name={model_name!r}"
+        )
+
+        # [FIX-v20] Original-URL VOR Auflösung speichern
+        self._original_stream_url = url
+        # [FIX-v22] Global speichern – falls _start_audio_processor_with_url
+        #   auf einer anderen Instanz/Klasse läuft, kommt sie so trotzdem dran.
+        globals()["_DW_LAST_ORIGINAL_URL"] = url
+        try:
+            import logging as _log_v22
+            # [FIX-v34] FIX-v22-Log: ERROR → DEBUG
+            _log_v22.getLogger("dragon").debug(
+                f"[START-AP][FIX-v22] Original-URL gesetzt: "
+                f"id(self)={id(self)}, url={url[:80]!r}"
+            )
+        except Exception:
+            pass
 
         if not hasattr(self, "_ap_run_stats"):
             self._ap_run_stats = {
@@ -115783,6 +125358,62 @@ class DragonWhispererGUI:
                 f"result type={_input_type}, "
                 f"thread={threading.current_thread().name}",
             )
+
+        # ▼ NEU — Idempotenz-Schutz v2
+        # Hash aus (orig, trans, tgt, start, end) — zeitlich unterschiedliche
+        # Segmente gelten NICHT als Duplikat. Nur echte Doppel-Trigger
+        # innerhalb 100ms werden unterdrückt.
+        with contextlib.suppress(Exception):
+            _orig = ""
+            _trans = ""
+            _tgt = ""
+            _start_v = None
+            _end_v = None
+            if result is not None:
+                if hasattr(result, "original"):
+                    _orig = str(getattr(result, "original", "") or "")
+                elif isinstance(result, dict):
+                    _orig = str(result.get("original", "") or "")
+                if hasattr(result, "translated"):
+                    _trans = str(getattr(result, "translated", "") or "")
+                elif isinstance(result, dict):
+                    _trans = str(result.get("translated", "") or "")
+                if hasattr(result, "target_lang"):
+                    _tgt = str(getattr(result, "target_lang", "") or "")
+                if hasattr(result, "start"):
+                    _start_v = getattr(result, "start", None)
+                if hasattr(result, "end"):
+                    _end_v = getattr(result, "end", None)
+
+            _dedup_hash = hash((_orig, _trans, _tgt, _start_v, _end_v))
+            _now_s = time.time()
+            _recent = getattr(self, "_recent_translation_hashes", None)
+            if _recent is None:
+                _recent = {}
+                self._recent_translation_hashes = _recent
+            _skip_count = getattr(self, "_translation_idempotenz_skips", 0)
+
+            _last = _recent.get(_dedup_hash, 0.0)
+            if _now_s - _last < 0.1:
+                self._translation_idempotenz_skips = _skip_count + 1
+                if getattr(self, "debug_level", 0) >= 3:
+                    logger.debug(
+                        "[%s] Idempotenz-Skip #%d: Duplikat innerhalb 100ms "
+                        "(orig_len=%d, trans_len=%d, start=%s, end=%s)",
+                        call_id,
+                        _skip_count + 1,
+                        len(_orig),
+                        len(_trans),
+                        _start_v,
+                        _end_v,
+                    )
+                return
+            _recent[_dedup_hash] = _now_s
+
+            if len(_recent) > 100:
+                self._recent_translation_hashes = {
+                    k: v for k, v in _recent.items() if _now_s - v < 5.0
+                }
 
         try:
             _ai_out_len = 0
@@ -118547,6 +128178,34 @@ class DragonWhispererGUI:
                 model_var.set(current_model)
                 return
 
+            # ▼ NEU — Bestätigung vor Fine-Tune-Download
+            if "/" in canonical and not self._is_fine_tune_cached(canonical):
+                _confirmed = DarkMessageBox.askyesno(
+                    "Fine-Tune herunterladen?",
+                    (
+                        f"Das Modell '{canonical}' ist ein Community-Fine-Tune.\n"
+                        f"Beim ersten Laden wird es aus dem Internet "
+                        f"heruntergeladen (typisch 1-3 GB).\n\n"
+                        f"Jetzt herunterladen und laden?"
+                    ),
+                    parent=root,
+                )
+                if not _confirmed:
+                    logger.info(
+                        "User hat Download von %s abgelehnt", canonical,
+                    )
+                    model_var.set(current_model)
+                    if (
+                        hasattr(self, "_model_display_var")
+                        and hasattr(self, "_model_id_to_display")
+                    ):
+                        _prev_display = self._model_id_to_display.get(
+                            current_model, current_model,
+                        )
+                        self._model_display_var.set(_prev_display)
+                    self.update_status("ℹ️ Download abgebrochen")
+                    return
+
             logger.info(f"🔄 Wechsle zu Modell {canonical}")
             self._start_progress_for_model_switch()
             self._unload_current_model_if_needed()
@@ -118568,6 +128227,27 @@ class DragonWhispererGUI:
             self.update_status(f"❌ Fehler beim Modellwechsel: {str(e)[:50]}")
         finally:
             self._model_change_in_progress = False
+
+    def _is_fine_tune_cached(self, model_name: str) -> bool:
+        """Heuristik: ist ein Fine-Tune bereits lokal heruntergeladen?
+
+        Offizielle Modelle (ohne /) → immer True (kein Dialog).
+        Fine-Tunes mit / → prüfe HuggingFace-Cache-Größe (>100 MB = gecacht).
+        """
+        if "/" not in model_name:
+            return True
+        from pathlib import Path as _P
+        _safe = model_name.replace("/", "--")
+        _cache = _P.home() / ".cache" / "huggingface" / "hub" / f"models--{_safe}"
+        if not _cache.exists():
+            return False
+        try:
+            _total = sum(
+                f.stat().st_size for f in _cache.rglob("*") if f.is_file()
+            )
+            return _total > 100 * 1024 * 1024
+        except Exception:
+            return False
 
     def _normalize_model_name(self, name: str) -> str:
         """Normalisiert den Modellnamen (Trimmen, Lowercase, Entfernen von Sonderzeichen)."""
@@ -119661,17 +129341,7 @@ class DragonWhispererGUI:
         """Schreibt eine TXT-Datei aus Segmenten (nicht GUI-Widgets)."""
         try:
             with open(filename, "w", encoding="utf-8") as f:
-                if self.current_stream_info:
-                    f.write("=== STREAM INFORMATION ===\n")
-                    f.write(f"Title: {self.current_stream_info.title}\n")
-                    f.write(f"Uploader: {self.current_stream_info.uploader}\n")
-                    f.write(f"Duration: {self.current_stream_info.duration}\n")
-                    f.write(f"Platform: {self.current_stream_info.platform}\n")
-                    f.write(
-                        f"Saved at: {
-                            datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S')
-                        }\n\n",
-                    )
+                self._write_stream_info_header(f)  # PATCH P7-P1-1a
                 f.write("=== TRANSCRIPT ===\n")
                 for seg in segments:
                     start = getattr(seg, "start", None)
@@ -119855,11 +129525,7 @@ class DragonWhispererGUI:
                     success = True
                 elif content == "both":
                     with open(filename, "w", encoding="utf-8") as f:
-                        if self.current_stream_info:
-                            f.write("=== STREAM INFORMATION ===\n")
-                            f.write(f"Title: {self.current_stream_info.title}\n")
-                            f.write(f"Uploader: {self.current_stream_info.uploader}\n")
-                            f.write(f"Duration: {self.current_stream_info.duration}\n\n")
+                        self._write_stream_info_header(f)  # PATCH P7-P1-1a
                         f.write("=== TRANSCRIPT + TRANSLATION ===\n")
                         for i, seg in enumerate(_t_use):
                             start = getattr(seg, "start", None)
@@ -119906,10 +129572,42 @@ class DragonWhispererGUI:
             )
 
 
+    # PATCH P7-P1-1a: Zentraler STREAM-INFORMATION-Header-Writer.
+    # Nutzt stream_title (geladen/live), current_stream_info (live),
+    # last_completed_stream_info (letzte Session) - in dieser Reihenfolge.
+    def _write_stream_info_header(self, f) -> None:
+        si = getattr(self, "current_stream_info", None)
+        if si is None:
+            si = getattr(self, "last_completed_stream_info", None)
+        title = getattr(self, "stream_title", "") or ""
+        if not title and si is not None:
+            title = getattr(si, "title", "") or ""
+        if not title:
+            return
+        f.write("=== STREAM INFORMATION ===\n")
+        f.write(f"Title: {title}\n")
+        if si is not None:
+            for attr, label in (
+                ("uploader", "Uploader"),
+                ("duration", "Duration"),
+                ("platform", "Platform"),
+            ):
+                val = getattr(si, attr, "") or ""
+                if val:
+                    f.write(f"{label}: {val}\n")
+        f.write(
+            f"Saved at: {datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S')}\n\n"
+        )
+
     def _get_safe_filename(self) -> str:
-        if self.current_stream_info and self.current_stream_info.title:
+        # PATCH P7-P1-1a: Fallback auf stream_title / last_completed_stream_info
+        _t = getattr(self, "stream_title", "") or ""
+        if not _t:
+            _si = getattr(self, "current_stream_info", None) or getattr(self, "last_completed_stream_info", None)
+            _t = getattr(_si, "title", "") if _si is not None else ""
+        if _t:
             return (
-                re.sub(r"[^\w\-_\. ]", "", self.current_stream_info.title)
+                re.sub(r"[^\w\-_\. ]", "", _t)
                 .strip()
                 .replace(" ", "_")[:50]
             )
@@ -119919,17 +129617,7 @@ class DragonWhispererGUI:
     def _save_as_text_from_widgets(self, filename: str) -> bool:
         try:
             with open(filename, "w", encoding="utf-8") as f:
-                if self.current_stream_info:
-                    f.write("=== STREAM INFORMATION ===\n")
-                    f.write(f"Title: {self.current_stream_info.title}\n")
-                    f.write(f"Uploader: {self.current_stream_info.uploader}\n")
-                    f.write(f"Duration: {self.current_stream_info.duration}\n")
-                    f.write(f"Platform: {self.current_stream_info.platform}\n")
-                    f.write(
-                        f"Saved at: {
-                            datetime.now(UTC).strftime('%Y-%m-%d %H:%M:%S')
-                        }\n\n",
-                    )
+                self._write_stream_info_header(f)  # PATCH P7-P1-1a
                 f.write("=== TRANSCRIPT ===\n")
                 f.write(self._get_text_widget_content("transcript_text"))
                 f.write("\n\n=== TRANSLATION ===\n")
@@ -122488,6 +132176,19 @@ class DragonWhispererGUI:
                     "[G4] Kein Video-Zeit-Text verfuegbar, nutze Widget-Inhalt"
                 )
                 text = self._get_text_widget_content("transcript_text")
+
+        # PATCH P6-P2u-8: Pre-Flight – warnt bei leerem Transkript,
+        # laesst Drag-&-Drop-Pfad offen (askyesno → User entscheidet).
+        if not text or not text.strip():
+            _p8_ok = DarkMessageBox.askyesno(
+                "Keine Transkription geladen",
+                "Es ist kein Transkriptionstext vorhanden.\n\n"
+                "Trotzdem \u00f6ffnen? Du kannst danach per Drag & Drop oder \u00fcber\n"
+                "'\U0001f4e5 Transkription laden' Text hinzuf\u00fcgen.",
+                self.root,
+            )
+            if not _p8_ok:
+                return
 
         try:
             SummarizeDialog(self.root, text, self)
@@ -125397,6 +135098,12 @@ class DragonWhispererGUI:
         with contextlib.suppress(Exception):
             sys.stderr.flush()
             log_ai("SESSION-END", reason="shutdown_entry", depth=_depth)
+        # P11-P0d: session.end schreiben (GUI-Exit, idempotent)
+        try:
+            _p11_finalize_run(cause="gui_exit")
+        except Exception:
+            pass
+        # END P11-P0d-C
 
         if debug_level >= 3:
             with contextlib.suppress(Exception):
@@ -125441,7 +135148,9 @@ class DragonWhispererGUI:
                 logger.warning(
                     "_direct_shutdown: root nicht gefunden – os._exit(0)",
                 )
-            os._exit(0)
+            if not _TESTING:  # PATCH TEST-GUARD
+                os._exit(0)
+            # PATCH TEST-GUARD-RETURN: im Test-Mode nur return
             return
 
         if debug_level >= 2:
@@ -125486,7 +135195,10 @@ class DragonWhispererGUI:
             with contextlib.suppress(Exception):
                 if root is not None and original_destroy is not None:
                     original_destroy(root)
-            os._exit(0)
+            if not _TESTING:  # PATCH TEST-GUARD
+                os._exit(0)
+            # PATCH TEST-GUARD-RETURN: im Test-Mode nur return
+            return
 
         timer = threading.Timer(SHUTDOWN_TIMEOUT, emergency_exit)
         timer.daemon = True
@@ -125589,13 +135301,16 @@ class DragonWhispererGUI:
             with contextlib.suppress(Exception):
                 sys.stderr.flush()
                 log_ai("SESSION-END", reason="shutdown_hard")
-                sys.stderr.flush()
-
-            try:
-                os._exit(0)
-            except Exception:
-                with contextlib.suppress(Exception):
-                    sys.exit(0)
+            # PATCH TEST-GUARD-NO-RETURN: kein 'return' im finally-Block,
+            # weil das Exceptions aus dem try-Teil verschluckt. Stattdessen
+            # im Test-Mode den harten Kill nur überspringen – der finally-
+            # Block läuft normal aus, die Funktion kehrt regulär zurück.
+            if not _TESTING:
+                try:
+                    os._exit(0)
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        sys.exit(0)
 
     def _save_last_url(self) -> None:
         """Speichert die aktuell im URL‑Eingabefeld angezeigte Adresse
@@ -128812,6 +138527,16 @@ class WhisperController:
         self._stop_event: threading.Event = threading.Event()
         self._processing_thread: threading.Thread | None = None
         self._processing_token: Any = None
+        # [FIX-v37a] Mikrofon-Unterstützung (lazy init)
+        self._mic_stream: Any = None
+        self._mic_device_index: int | None = None
+        self._mic_active: bool = False
+        self._is_microphone: bool = False
+        self._mic_thread: Any = None
+        self._mic_chunk_seconds: float = 5.0
+        self._mic_overflows: int = 0
+        self._mic_chunks_total: int = 0
+        self._mic_bytes_total: int = 0
         self._stop_thread: threading.Thread | None = None
         self._idle_waiter_thread: threading.Thread | None = None
         self._idle_waiter_lock: threading.RLock = threading.RLock()
@@ -135514,9 +145239,22 @@ class WhisperController:
             )
             return
 
+        # PATCH 33d: SOURCE-LANG-CHANGE-LOGGING
+        _old_forced = getattr(engine, "forced_language", None)
+        logger.info(
+            "[LANG] Quellsprache-Wechsel: %r → %r (forced_language vorher=%r)",
+            getattr(gui, "_current_source_language", None),
+            src_lang_name,
+            _old_forced,
+        )
+
         if src_lang_name == "Automatisch":
             engine.forced_language = None
-            logger.info("[LANG] 🔤 Quellsprache: Automatisch (Whisper-Erkennung)")
+            logger.info(
+                "[LANG] 🔤 Quellsprache: Automatisch (Whisper-Erkennung; "
+                "forced_language: %r → None)",
+                _old_forced,
+            )
             if DEBUG_LEVEL >= 3:
                 log_debug("language", "[LANG] Whisper forced_language = None (auto)")
 
@@ -135540,6 +145278,11 @@ class WhisperController:
                     "info",
                     f"⚠️ Unbekannte Sprache '{src_lang_name}' – automatische Erkennung aktiviert.",
                 )
+            # PATCH 33d: SOURCE-LANG-CHANGE-LOGGING
+            logger.info(
+                "[LANG] forced_language: %r → None (Grund: unbekannter Sprachname %r)",
+                _old_forced, src_lang_name,
+            )
             engine.forced_language = None
             self._sync_audio_processor_engine(engine)
             self._restart_dispatcher_after_language_change()
@@ -135556,6 +145299,12 @@ class WhisperController:
                     "info",
                     f"⚠️ Sprache '{src_lang_name}' wird von Whisper nicht unterstützt. Automatische Erkennung aktiviert.",
                 )
+            # PATCH 33d: SOURCE-LANG-CHANGE-LOGGING
+            logger.info(
+                "[LANG] forced_language: %r → None (Grund: Code %r nicht in "
+                "WHISPER_SUPPORTED_LANGUAGES)",
+                _old_forced, code,
+            )
             engine.forced_language = None
             self._sync_audio_processor_engine(engine)
             self._restart_dispatcher_after_language_change()
@@ -137061,7 +146810,12 @@ class StreamHandler:
         reader_timeout = kwargs.get("reader_timeout", 5.0)
         reader_max_retries = kwargs.get("reader_max_retries", 5)
         chunk_read_timeout = kwargs.get("chunk_read_timeout", 2.0)
-        inactivity_threshold = kwargs.get("inactivity_threshold", 20.0)
+        # P11-P2a-V2: default was 20.0, silently overriding
+        # StreamHandler.INACTIVITY_TIMEOUT (50.0 live / 140.0 VOD) via
+        # the `threshold` parameter in _check_inactivity_timeout.
+        # → default None so override only applies when caller sets it.
+        inactivity_threshold = kwargs.get("inactivity_threshold", None)
+        # END P11-P2a-V2
         enable_performance_monitoring = kwargs.get(
             "enable_performance_monitoring", True
         )
@@ -137818,7 +147572,7 @@ class StreamHandler:
     def _read_chunk(
         self,
         process: subprocess.Popen,
-        timeout: float = 30.0,
+        timeout: float = 60.0,  # [FIX-v15] war 30.0 (Twitch braucht länger)
         chunk_size: int = 320000,
         process_id: str = "unknown",
         extra_debug: bool = False,
@@ -138441,6 +148195,9 @@ class StreamHandler:
             logger.error(f"[READER][{state.process_id}] {msg}")
 
         timeout = getattr(state, "reader_timeout", 30.0)
+        # [FIX-v16] Live-Streams brauchen längeren Timeout
+        if timeout < 60.0:
+            timeout = 60.0
         max_retries = getattr(state, "reader_max_retries", 5)
         retry_delay = 0.5
         chunk_size = getattr(state, "chunk_size", 320000)
@@ -138847,11 +148604,38 @@ class StreamHandler:
             )
 
         ffmpeg = state.ffmpeg
-        process_info = (
-            ffmpeg._processes.get(state.process_id)
-            if hasattr(ffmpeg, "_processes")
-            else None
-        )
+        # [FIX-v32] Inline-Reader-Aktivität prüfen (direkt am FFmpegManager)
+        _v32_inline_last = getattr(ffmpeg, "_inline_reader_last_data", 0) or 0
+        if _v32_inline_last > 0:
+            try:
+                _v32_age = time.time() - _v32_inline_last
+                if _v32_age < 10.0:
+                    # Inline-Reader aktiv in den letzten 10s
+                    state._dead_thread_counter = 0
+                    if is_verbose:
+                        logger.debug(
+                            f"[READER-HEALTH] ✅ Inline-Reader aktiv "
+                            f"(age={_v32_age:.1f}s, "
+                            f"chunks={getattr(ffmpeg, '_inline_reader_chunks', 0)}, "
+                            f"bytes={getattr(ffmpeg, '_inline_reader_bytes', 0)})",
+                            extra={"component": "reader_health"},
+                        )
+                    return True
+            except Exception:
+                pass
+        # [FIX-v12] ProcessInfo unter beiden möglichen Keys suchen
+        process_info = None
+        if hasattr(ffmpeg, "_processes"):
+            process_info = ffmpeg._processes.get(state.process_id)
+            if process_info is None:
+                process_info = ffmpeg._processes.get(
+                    getattr(state, "pid", None)
+                )
+            if process_info is None:
+                # Fallback: nimm den ersten Eintrag (nur ein Prozess aktiv)
+                with contextlib.suppress(Exception):
+                    process_info = next(iter(ffmpeg._processes.values()))
+        # [FIX-v12] Ende ProcessInfo-Suche
 
         if process_info is None:
             logger.warning(
@@ -138869,13 +148653,46 @@ class StreamHandler:
         if read_thread is not None and read_thread.is_alive():
             idle_time = 0.0
             if hasattr(process_info, "last_activity"):
-                idle_time = current_time - process_info.last_activity
+                # [FIX-v13] Zeitbasis-Mismatch beheben:
+                # last_activity ist time.time(), current_time ist monotonic()
+                # → immer positive idle_time berechnen
+                try:
+                    idle_time = time.time() - float(process_info.last_activity)
+                    if idle_time < 0:
+                        idle_time = 0.0
+                except Exception:
+                    idle_time = 0.0
 
             if idle_time > timeout:
+                # [FIX-v31] pipe_mode: last_activity könnte nicht aktualisiert
+                #   sein (z. B. wenn Inline-Reader aktiv ist). Prüfe daher
+                #   zusätzlich, ob die chunks/bytes steigen.
+                _v31_is_pipe = bool(getattr(process_info, "pipe_mode", False))
+                _v31_chunks_now = int(getattr(process_info, "chunks_processed", 0) or 0)
+                _v31_bytes_now = int(getattr(process_info, "bytes_read", 0) or 0)
+                _v31_chunks_prev = int(getattr(state, "_v31_chunks_prev", 0) or 0)
+                _v31_bytes_prev = int(getattr(state, "_v31_bytes_prev", 0) or 0)
+                _v31_chunks_growing = _v31_chunks_now > _v31_chunks_prev
+                _v31_bytes_growing = _v31_bytes_now > _v31_bytes_prev
+                state._v31_chunks_prev = _v31_chunks_now
+                state._v31_bytes_prev = _v31_bytes_now
+                if _v31_is_pipe and (_v31_chunks_growing or _v31_bytes_growing):
+                    # Daten fließen! Health-Check ist false-positive.
+                    if is_verbose:
+                        logger.debug(
+                            f"[READER-HEALTH] ✅ pipe_mode: chunks {_v31_chunks_prev}→{_v31_chunks_now}, "
+                            f"bytes {_v31_bytes_prev}→{_v31_bytes_now} – trotz idle_time={idle_time:.1f}s gesund",
+                            extra={"component": "reader_health"},
+                        )
+                    state._dead_thread_counter = 0
+                    return True
                 logger.warning(
                     f"[READER-HEALTH] ⚠️ Reader-Thread lebt, aber inaktiv seit {idle_time:.1f}s (>{timeout}s) – starte neu",
                     extra={"component": "reader_health"},
                 )
+                # [FIX-v14] Neustart-Delay: 500ms → 5s (verhindert schnelle Loop)
+                import time as _t14
+                _t14.sleep(5.0)
                 self._restart_reader_thread(state)
                 state._reader_restart_count += 1
                 return False
@@ -139783,11 +149600,25 @@ class StreamHandler:
         effective_timeout = min(effective_timeout, max_timeout)
 
         current_time = time.monotonic()
-        elapsed = current_time - state.last_data_time
+
+        # PATCH INACTIVITY-LIVE-ASYNC-DATA-TIME (Marker 27b)
+        # Bei Live-Streams laeuft der Datenfluss ueber den Async-
+        # Dispatcher-Pfad. state.last_data_time wird dort nicht
+        # aktualisiert, aber self._last_chunk_submit_time schon
+        # (Marker 27a). Wir nehmen den spaeteren Zeitstempel, damit
+        # der Watchdog nur bei echter Inaktivitaet feuert.
+        _ap = getattr(state, "ap", None)
+        _async_ts = (
+            getattr(_ap, "_last_chunk_submit_time", 0.0) if _ap else 0.0
+        )
+        _last_activity = max(state.last_data_time, _async_ts)
+        elapsed = current_time - _last_activity
 
         _log_debug(
             f"Letzte Aktivität: {elapsed:.1f}s her "
-            f"(Timeout: {effective_timeout:.1f}s, is_live={is_live})",
+            f"(state={current_time - state.last_data_time:.1f}s, "
+            f"async={current_time - _async_ts:.1f}s, "
+            f"Timeout: {effective_timeout:.1f}s, is_live={is_live})",
             level=4,
         )
 
@@ -139919,6 +149750,53 @@ class StreamHandler:
             )
             state.user_stopped = True
             state.should_exit = True
+            return False
+
+        # PATCH RUN-LOOP-DEFER-TO-DISPATCHER: Wenn der AudioProcessor-
+        # Dispatcher aktiv läuft, ist ER der exklusive Konsument der
+        # _raw_audio_queue. run_loop darf dann NICHT parallel aus derselben
+        # Queue lesen — sonst konkurrieren zwei Konsumenten um dieselben
+        # Chunks (Beobachtung: chunks_reader=2 aber chunks_ap=1, letzte
+        # ~5.4 s Audio verloren). Stattdessen: Prozess-/Watchdog-Monitoring
+        # bleibt aktiv (process.poll, inactivity, cancel_event), und die
+        # state.process_bytes_processed-Synchronisation hält den Watchdog
+        # ruhig, damit er nicht fälschlich den Reader neu startet.
+        _dispatcher_thread = getattr(ap, "_dispatcher_thread", None)
+        _dispatcher_shutdown = getattr(ap, "_dispatcher_shutdown", None)
+        if (
+            _dispatcher_thread is not None
+            and _dispatcher_thread.is_alive()
+            and not (
+                _dispatcher_shutdown is not None
+                and _dispatcher_shutdown.is_set()
+            )
+        ):
+            _ap_bytes = 0
+            try:
+                _ap_bytes = int(getattr(ap, "_total_bytes_processed", 0) or 0)
+            except (TypeError, ValueError):
+                _ap_bytes = 0
+            if _ap_bytes > 0:
+                try:
+                    state.process_bytes_processed = _ap_bytes
+                except Exception:
+                    pass
+                if is_verbose:
+                    logger.debug(
+                        "[STREAM] \u21b7 Defer-To-Dispatcher: Dispatcher "
+                        "aktiv, state synchronisiert (%d Bytes, process_id=%s)",
+                        _ap_bytes,
+                        state.process_id,
+                        extra={"component": "stream"},
+                    )
+                return True
+            if is_verbose:
+                logger.debug(
+                    "[STREAM] \u21b7 Defer-To-Dispatcher: Dispatcher aktiv, "
+                    "noch keine Bytes (process_id=%s)",
+                    state.process_id,
+                    extra={"component": "stream"},
+                )
             return False
 
         chunk_size = self._calculate_safe_chunk_size(state, ap)
@@ -140550,7 +150428,7 @@ class StreamHandler:
                 logger.debug("Read queue cleared before restart.")
 
             if hasattr(self, "_read_buffer"):
-                self._read_buffer = b""
+                self._read_buffer = bytearray()  # [FIX-v14] war b""
             if hasattr(self, "_reader_stop_event"):
                 self._reader_stop_event.clear()
 
@@ -148759,7 +158637,8 @@ class AudioProcessor:
                 )
 
             if pending > 100 and pending % 50 == 0:
-                logger.warning(
+                _warn_once(
+                    "pending_sync",
                     f"⚠️ Hohe Anzahl ausstehender Tasks bei Synchronisation: {pending}",
                     extra={"component": "task_event"},
                 )
@@ -149745,6 +159624,69 @@ class AudioProcessor:
             raise
 
         finally:
+            # PATCH DISPATCHER-GRACE-DRAIN: Wenn der Dispatcher die
+            # While-Schleife über eines der Stop-Events verlässt, kann
+            # der Reader seinen letzten Rest-Chunk noch nicht geflusht
+            # haben. Beobachtet: 2 Chunks im Reader, aber processed=1 im
+            # Dispatcher — letzter Chunk verfiel still in der Queue.
+            # 0,5 s Nachlauf, um späte Chunks zu retten.
+            if not stop_requested and raw_audio_queue is not None:
+                _grace_end = time.monotonic() + 0.5
+                _grace_drained = 0
+                _grace_submitted = 0
+                while time.monotonic() < _grace_end:
+                    try:
+                        _g_item = raw_audio_queue.get_nowait()
+                    except queue.Empty:
+                        time.sleep(0.03)
+                        continue
+                    except Exception:
+                        break
+                    _grace_drained += 1
+                    try:
+                        with contextlib.suppress(Exception):
+                            raw_audio_queue.task_done()
+                    except Exception:
+                        pass
+                    try:
+                        _g_audio = None
+                        if isinstance(_g_item, bytes):
+                            _g_audio = _g_item
+                        elif (
+                            isinstance(_g_item, tuple)
+                            and len(_g_item) > 0
+                            and isinstance(_g_item[0], bytes)
+                        ):
+                            _g_audio = _g_item[0]
+                        if _g_audio is not None:
+                            _g_future = executor.submit(
+                                self._process_audio_chunk_async,
+                                _g_audio,
+                                self._dispatcher_trans_cb or (lambda x: None),
+                                self._dispatcher_transl_cb or (lambda x: None),
+                                self._dispatcher_err_cb or (lambda x: None),
+                            )
+                            _g_future.add_done_callback(
+                                lambda f: self._modify_pending_tasks(
+                                    -1, reason="grace_drain_done"
+                                )
+                            )
+                            self._modify_pending_tasks(
+                                1, reason="grace_drain_submit"
+                            )
+                            _grace_submitted += 1
+                    except Exception as _gex:
+                        log_warning(
+                            f"Dispatcher-Grace-Drain: Submit fehlgeschlagen: {_gex}",
+                            extra={"component": "dispatcher"},
+                        )
+                if _grace_drained > 0 or _grace_submitted > 0:
+                    log_debug(
+                        f"Dispatcher-Grace-Drain: {_grace_drained} Item(s) "
+                        f"drainiert, {_grace_submitted} nachtraeglich submitted",
+                        extra={"component": "dispatcher"},
+                    )
+
             log_debug(
                 "Dispatcher: Starte Cleanup...",
                 extra={"component": "dispatcher"},
@@ -151131,6 +161073,18 @@ class AudioProcessor:
         import logging
         import time
 
+        # PATCH INACTIVITY-LIVE-ASYNC-DATA-TIME (Marker 27a)
+        # Live-Streams laufen ueber den Async-Dispatcher-Pfad, der
+        # state.last_data_time NICHT setzt (nur der synchrone
+        # _process_valid_chunk tut das). Ohne eigenen Stempel feuert
+        # der Inactivity-Watchdog nach 20s seit Chunk #1, obwohl
+        # fortlaufend Chunks eintreffen. Der Stempel wird in 27b vom
+        # Watchdog mitgelesen.
+        try:
+            self._last_chunk_submit_time = time.monotonic()
+        except Exception:
+            pass
+
         logger = logging.getLogger("dragon")
         debug_level = getattr(self, "debug_level", 0)
         thread_name = threading.current_thread().name
@@ -151734,6 +161688,21 @@ class AudioProcessor:
 
         if _cumulative_overlap > 0.0:
             current_offset = max(0.0, current_offset - _cumulative_overlap)
+
+        # P11-P2e-DIAG: chunk 1-3, both code paths
+        if DEBUG_LEVEL >= 3:
+            log_debug(
+                "offset",
+                f"[P2E-DIAG calc] chunk={chunk_id} "
+                f"byte_off={chunk_byte_offset} "
+                f"total={self._total_bytes_processed} "
+                f"bps={bytes_per_sec:.1f} "
+                f"cum_ov={_cumulative_overlap:.3f} "
+                f"cur={current_offset:.3f} "
+                f"mono={monotonic_offset:.3f} "
+                f"exp={expected_duration} "
+                f"cap={getattr(self, '_hard_cap', None)}",
+            )
 
         if current_offset < monotonic_offset:
             log_debug(
@@ -152806,6 +162775,25 @@ class AudioProcessor:
             metrics["exception"] = (
                 f"Not callable: {type(self._transcription_callback).__name__}"
             )
+            return _finalize()
+
+        # PATCH SUBTITLE-MODE-SKIP-COMBINED: Im Subtitle-Mode emittiert der
+        # Subtitle-Buffer (`_buffer_and_flush_segments`) die Segmente bereits
+        # einzeln mit korrekten Timestamps. Der kombinierte _CallbackSegment
+        # (full_text, start=min, end=max) würde ein ZWEITES Mal mit falscher
+        # Zeitspanne im Widget landen – z.B. ein 11,85s-Block statt drei
+        # kurzer Blöcke à 2-6s. Deshalb hier überspringen.
+        if getattr(self, "subtitle_mode", False):
+            metrics["callback_type"] = "skipped_subtitle_mode"
+            metrics["success"] = False
+            metrics["translation_skip_reason"] = "subtitle_mode_active"
+            if debug_level >= 3:
+                logger.debug(
+                    "[CALLBACK] #%d Kombinierter _CallbackSegment übersprungen "
+                    "(Subtitle-Mode aktiv – Einzelsegmente übernehmen)",
+                    chunk_id,
+                    extra={"component": "callback", "chunk_id": chunk_id},
+                )
             return _finalize()
 
         invoke_t0 = time.perf_counter()
@@ -154829,12 +164817,78 @@ class AudioProcessor:
                     logger.debug(f"[EMIT] Segment {idx} hat leeren Text – überspringe")
                 continue
 
+            # PATCH 34c-DEDUP-C: Time-jump-DROP vor Batching
+            _c_start = getattr(seg, "start", None)
+            _c_end = getattr(seg, "end", None)
+            if _c_start is not None and _c_end is not None:
+                try:
+                    _c_cfg = getattr(
+                        getattr(self, "settings", None), "config", None
+                    )
+                    _c_overlap = (
+                        getattr(_c_cfg, "CHUNK_OVERLAP", 2.0) if _c_cfg else 2.0
+                    )
+                    _c_tol = max(0.5, float(_c_overlap) * 2.0)
+                    _c_lock = getattr(
+                        self, "_last_output_timestamp_lock", None
+                    )
+                    if _c_lock:
+                        with _c_lock:
+                            _c_last = getattr(
+                                self, "_last_output_timestamp", 0.0
+                            )
+                            _c_drop = (
+                                _c_last > 0.0 and _c_end < _c_last - _c_tol
+                            )
+                    else:
+                        _c_last = getattr(
+                            self, "_last_output_timestamp", 0.0
+                        )
+                        _c_drop = (
+                            _c_last > 0.0 and _c_end < _c_last - _c_tol
+                        )
+                    if _c_drop:
+                        logger.warning(
+                            "[EMIT-DIRECT] Time-jump-back DROP: "
+                            "end=%.2f < last=%.2f - tol=%.2f (text='%.50s')",
+                            _c_end, _c_last, _c_tol, text[:50],
+                        )
+                        continue
+                except Exception as _c_e:
+                    if is_verbose:
+                        logger.debug("[EMIT-DIRECT] Time-jump-Check: %s", _c_e)
+            # END PATCH 34c-DEDUP-C
+
             batch.append(seg)
 
             if len(batch) >= effective_batch_size:
                 try:
                     self._emit_batch(batch, trans_cb, transl_cb)
                     emitted_count += len(batch)
+                    # PATCH 34c-DEDUP-C-TS: Timestamp nach Batch-Update
+                    try:
+                        _c_max_end = 0.0
+                        for _c_s in batch:
+                            _c_e2 = getattr(_c_s, "end", None)
+                            if _c_e2 is not None and _c_e2 > _c_max_end:
+                                _c_max_end = _c_e2
+                        if _c_max_end > 0.0:
+                            _c_lock2 = getattr(
+                                self, "_last_output_timestamp_lock", None
+                            )
+                            if _c_lock2:
+                                with _c_lock2:
+                                    if _c_max_end > getattr(
+                                        self, "_last_output_timestamp", 0.0
+                                    ):
+                                        self._last_output_timestamp = _c_max_end
+                            else:
+                                if _c_max_end > getattr(
+                                    self, "_last_output_timestamp", 0.0
+                                ):
+                                    self._last_output_timestamp = _c_max_end
+                    except Exception:
+                        pass
                 except Exception as e:
                     logger.error(f"[EMIT] Batch-Fehler: {e}", exc_info=is_verbose)
                     error_count += 1
@@ -154858,6 +164912,30 @@ class AudioProcessor:
             try:
                 self._emit_batch(batch, trans_cb, transl_cb)
                 emitted_count += len(batch)
+                # PATCH 34c-DEDUP-C-TS: Timestamp nach Rest-Batch-Update
+                try:
+                    _c_max_end = 0.0
+                    for _c_s in batch:
+                        _c_e2 = getattr(_c_s, "end", None)
+                        if _c_e2 is not None and _c_e2 > _c_max_end:
+                            _c_max_end = _c_e2
+                    if _c_max_end > 0.0:
+                        _c_lock2 = getattr(
+                            self, "_last_output_timestamp_lock", None
+                        )
+                        if _c_lock2:
+                            with _c_lock2:
+                                if _c_max_end > getattr(
+                                    self, "_last_output_timestamp", 0.0
+                                ):
+                                    self._last_output_timestamp = _c_max_end
+                        else:
+                            if _c_max_end > getattr(
+                                self, "_last_output_timestamp", 0.0
+                            ):
+                                self._last_output_timestamp = _c_max_end
+                except Exception:
+                    pass
             except Exception as e:
                 logger.error(f"[EMIT] Rest-Batch-Fehler: {e}", exc_info=is_verbose)
                 error_count += 1
@@ -156275,6 +166353,260 @@ class AudioProcessor:
                         f"base={_offset_base:.2f}",
                     )
 
+                # ════════════════════════════════════════════════════════════
+                # PATCH BUFFER-CONTAINED-SHORT-SEGMENT (Marker 21)
+                # Kurze Whisper-Fragmente (1-3 Woerter), die zusammenhaengend
+                # in einem benachbarten gepufferten Segment vorkommen und
+                # zeitlich ueberlappen, werden verworfen.
+                if seg.text:
+                    _m21_drop = False
+                    try:
+                        import re as _m21_re
+                        _m21_wre = _m21_re.compile(r"[\w\u00C0-\u024F]+")
+                        _m21_new_words = _m21_wre.findall(seg.text.lower())
+                        if 1 <= len(_m21_new_words) <= 3:
+                            for _m21_old_start in tuple(buffer.keys()):
+                                try:
+                                    if abs(float(_m21_old_start) - start_val) > 3.0:
+                                        continue
+                                except (TypeError, ValueError):
+                                    continue
+                                _m21_old_seg = buffer.get(_m21_old_start)
+                                if (_m21_old_seg is None or _m21_old_seg is seg
+                                        or not _m21_old_seg.text):
+                                    continue
+                                _m21_old_words = _m21_wre.findall(_m21_old_seg.text.lower())
+                                if len(_m21_old_words) < len(_m21_new_words):
+                                    continue
+                                _m21_n = len(_m21_new_words)
+                                for _m21_i in range(len(_m21_old_words) - _m21_n + 1):
+                                    if (_m21_old_words[_m21_i:_m21_i + _m21_n]
+                                            == _m21_new_words):
+                                        _m21_drop = True
+                                        logger.debug(
+                                            "[SHORT-FRAG-DROP] drop new(%.3f..%.3f) "
+                                            "words=%d contained_in(%.3f..%.3f)",
+                                            start_val, end_val,
+                                            _m21_n,
+                                            _m21_old_start,
+                                            getattr(_m21_old_seg, "end", _m21_old_start),
+                                        )
+                                        break
+                                if _m21_drop:
+                                    break
+                    except Exception as _m21_exc:
+                        logger.debug("[SHORT-FRAG-DROP] skip: %s", _m21_exc)
+                    if _m21_drop:
+                        continue
+                # PATCH BUFFER-CONTAINED-SHORT-DROP-REVERSE (Marker 21b)
+                # Wenn das EINGEHENDE Segment laenger ist (>=3 Woerter) und
+                # ein bereits gepuffertes KURZES Fragment (1-3 Woerter) als
+                # Praefix enthaelt (Dstart < 3s), entferne das Fragment aus
+                # dem Buffer und ziehe den neuen Start auf das Fragment-Start.
+                # Deckt die Arrival-Order ab, bei der Whisper das kurze
+                # Fragment VOR dem langen Segment liefert:
+                #   vorher gepuffert: [31.310..31.670] "zerlegen."
+                #   jetzt eingehend:  [31.751..33.940] "zerlegen, in zwei ..."
+                if seg.text:
+                    try:
+                        import re as _m21b_re
+                        _m21b_wre = _m21b_re.compile(r"[\w\u00C0-\u024F]+")
+                        _m21b_words_new = _m21b_wre.findall(seg.text.lower())
+                        if len(_m21b_words_new) >= 3:
+                            for _m21b_old_start in tuple(buffer.keys()):
+                                try:
+                                    if abs(float(_m21b_old_start) - start_val) > 3.0:
+                                        continue
+                                except (TypeError, ValueError):
+                                    continue
+                                _m21b_old_seg = buffer.get(_m21b_old_start)
+                                if (_m21b_old_seg is None
+                                        or _m21b_old_seg is seg
+                                        or not _m21b_old_seg.text):
+                                    continue
+                                _m21b_words_old = _m21b_wre.findall(
+                                    _m21b_old_seg.text.lower()
+                                )
+                                if not (1 <= len(_m21b_words_old) <= 3):
+                                    continue
+                                _m21b_n = len(_m21b_words_old)
+                                if _m21b_words_new[:_m21b_n] != _m21b_words_old:
+                                    continue
+                                buffer.pop(_m21b_old_start, None)
+                                self._segment_fingerprints.pop(_m21b_old_start, None)
+                                for _k in tuple(keys):
+                                    if (isinstance(_k, tuple) and _k
+                                            and _k[0] == _m21b_old_start):
+                                        keys.discard(_k)
+                                try:
+                                    _m21b_old_start_f = float(_m21b_old_start)
+                                    if _m21b_old_start_f < start_val:
+                                        start_val = _m21b_old_start_f
+                                        seg.start = start_val
+                                except (TypeError, ValueError):
+                                    pass
+                                logger.debug(
+                                    "[SHORT-FRAG-DROP-REV] drop old(%.3f..%.3f) "
+                                    "words=%d extended new(%.3f..%.3f)",
+                                    _m21b_old_start,
+                                    getattr(_m21b_old_seg, "end", _m21b_old_start),
+                                    _m21b_n, start_val, end_val,
+                                )
+                                break
+                    except Exception as _m21b_exc:
+                        logger.debug("[SHORT-FRAG-DROP-REV] skip: %s", _m21b_exc)
+                # PATCH BUFFER-OVERLAP-DEDUP-PREFIX (Marker 17)
+                # ════════════════════════════════════════════════════════════
+                # Whisper liefert an Chunk-Grenzen teils ZWEI unterschiedliche
+                # Transkriptionen fuer denselben Audiobereich (gleicher Wort-
+                # Praefix, ueberlappende Zeitstempel). Beide wurden bisher
+                # eingefuegt -> doppelte Zeilen im Transkript, z.B.:
+                #   [40.210..41.970] "Aber in der topologischen Phase, in der
+                #                     die Haelften zusammengehalten werden,"
+                #   [40.340..44.840] "Aber in der topologischen Phase verbindet
+                #                     sich jede Haelfte mit dem Nachbarn."
+                # Fix: Bei zeitlichem Overlap (|dStart| < 3s) UND gemeinsamem
+                # Wort-Praefix >= 4 Woerter nur das Segment mit dem spaeteren
+                # end-Timestamp behalten.
+                if seg.text:
+                    import re as _dd_re  # noqa: PLC0415
+                    _dd_w_re = _dd_re.compile(r"[\w\u00C0-\u024F]+")
+                    _dd_skip_new = False
+                    for _ex_start in tuple(buffer.keys()):
+                        try:
+                            if abs(float(_ex_start) - start_val) > 3.0:
+                                continue
+                        except (TypeError, ValueError):
+                            continue
+                        _ex_seg = buffer.get(_ex_start)
+                        if _ex_seg is None or _ex_seg is seg or not _ex_seg.text:
+                            continue
+                        _w_old = _dd_w_re.findall(_ex_seg.text.lower())
+                        _w_new = _dd_w_re.findall(seg.text.lower())
+                        _shared = 0
+                        for _a, _b in zip(_w_old, _w_new):
+                            if _a != _b:
+                                break
+                            _shared += 1
+                        if _shared < 4:
+                            continue
+                        _ex_end = float(
+                            getattr(_ex_seg, "end", _ex_start) or _ex_start
+                        )
+                        _keep_new = (end_val > _ex_end) or (
+                            end_val == _ex_end
+                            and len(seg.text or "") >= len(_ex_seg.text or "")
+                        )
+                        if _keep_new:
+                            buffer.pop(_ex_start, None)
+                            self._segment_fingerprints.pop(_ex_start, None)
+                            for _k in tuple(keys):
+                                if (isinstance(_k, tuple) and _k
+                                        and _k[0] == _ex_start):
+                                    keys.discard(_k)
+                            logger.debug(
+                                "[OVERLAP-DEDUP] replace old(%.3f..%.3f) "
+                                "new(%.3f..%.3f) shared=%d",
+                                _ex_start, _ex_end,
+                                start_val, end_val, _shared,
+                            )
+                        else:
+                            if end_val > _ex_end:
+                                _ex_seg.end = end_val
+                            logger.debug(
+                                "[OVERLAP-DEDUP] drop new(%.3f..%.3f) "
+                                "old(%.3f..%.3f) shared=%d",
+                                start_val, end_val,
+                                _ex_start,
+                                getattr(_ex_seg, "end", _ex_end),
+                                _shared,
+                            )
+                            _dd_skip_new = True
+                            break
+                    if _dd_skip_new:
+                        continue
+                # PATCH BUFFER-OVERLAP-DEDUP-MERGE (Marker 19)
+                # Wenn der gemeinsame Wortblock NICHT am Anfang des alten,
+                # sondern mitten drin liegt, und am Anfang des neuen:
+                #   old: "... könnte es die Lösung für eines der größten Probleme sein."
+                #   new: "könnte es die Lösung für eines der größten Probleme der Quantencomputer sein."
+                # Dann: new ersetzt alles ab dem Block im old-Text.
+                if seg.text:
+                    _m19_merged = False
+                    try:
+                        import re as _m19_re
+                        _m19_wre = _m19_re.compile(r"[\w\u00C0-\u024F]+")
+                        _m19_new_words = _m19_wre.findall(seg.text.lower())
+                        if len(_m19_new_words) >= 5:
+                            for _m19_old_start in tuple(buffer.keys()):
+                                try:
+                                    if abs(float(_m19_old_start) - start_val) > 5.0:
+                                        continue
+                                except (TypeError, ValueError):
+                                    continue
+                                _m19_old_seg = buffer.get(_m19_old_start)
+                                if (_m19_old_seg is None or _m19_old_seg is seg
+                                        or not _m19_old_seg.text):
+                                    continue
+                                _m19_old_words = _m19_wre.findall(_m19_old_seg.text.lower())
+                                if len(_m19_old_words) < 5:
+                                    continue
+                                _m19_best_n = 0
+                                _m19_best_j = -1
+                                _m19_max = min(15, len(_m19_new_words))
+                                for _m19_n in range(_m19_max, 4, -1):
+                                    _m19_needle = _m19_new_words[:_m19_n]
+                                    for _m19_j in range(len(_m19_old_words) - _m19_n + 1):
+                                        if (_m19_old_words[_m19_j:_m19_j + _m19_n]
+                                                == _m19_needle):
+                                            _m19_best_n = _m19_n
+                                            _m19_best_j = _m19_j
+                                            break
+                                    if _m19_best_n > 0:
+                                        break
+                                if _m19_best_n < 5:
+                                    continue
+                                try:
+                                    _m19_old_matches = list(
+                                        _m19_wre.finditer(_m19_old_seg.text)
+                                    )
+                                    if _m19_best_j >= len(_m19_old_matches):
+                                        continue
+                                    _m19_char_pos = _m19_old_matches[_m19_best_j].start()
+                                except Exception:
+                                    continue
+                                _m19_prefix = _m19_old_seg.text[:_m19_char_pos]
+                                _m19_merged_text = (_m19_prefix + seg.text).strip()
+                                if not _m19_merged_text:
+                                    continue
+                                _m19_old_end = float(
+                                    getattr(_m19_old_seg, "end", _m19_old_start)
+                                    or _m19_old_start
+                                )
+                                _m19_merge_start = float(_m19_old_start)
+                                _m19_merge_end = max(_m19_old_end, end_val)
+                                _m19_old_seg.text = _m19_merged_text
+                                _m19_old_seg.start = _m19_merge_start
+                                _m19_old_seg.end = _m19_merge_end
+                                self._segment_fingerprints[_m19_merge_start] = (
+                                    _m19_merge_start,
+                                    _m19_merge_end,
+                                    f"{len(_m19_merged_text)}:{_m19_merged_text[:50]}",
+                                )
+                                logger.debug(
+                                    "[OVERLAP-DEDUP-MERGE] merged old(%.3f..%.3f) "
+                                    "+ new(%.3f..%.3f) -> (%.3f..%.3f) block=%d",
+                                    _m19_old_start, _m19_old_end,
+                                    start_val, end_val,
+                                    _m19_merge_start, _m19_merge_end,
+                                    _m19_best_n,
+                                )
+                                _m19_merged = True
+                                break
+                    except Exception as _m19_exc:
+                        logger.debug("[OVERLAP-DEDUP-MERGE] skip: %s", _m19_exc)
+                    if _m19_merged:
+                        continue
                 text_fingerprint = f"{len(seg.text)}:{seg.text[:50]}"
                 key = (start_val, end_val, text_fingerprint)
 
@@ -157045,6 +167377,32 @@ class AudioProcessor:
             if debug_enabled:
                 log_debug("SEG_OUT", "🚀 Duplikatprüfung komplett deaktiviert")
 
+        # PATCH 34c-DEDUP-A: Time-jump-Check VOR callback.
+        # Nur bei aktivem Duplikat-Check, nicht bei allow_duplicate.
+        if (
+            # PATCH 34c-DEDUP-A-FIX: disable_duplicate_check NICHT mehr pruefen,
+            # da Time-jump orthogonal zu Text-Dedup ist.
+            not allow_duplicate
+            and start_ts is not None
+            and end_ts is not None
+        ):
+            try:
+                _a_cfg = getattr(getattr(self, "settings", None), "config", None)
+                _a_overlap = getattr(_a_cfg, "CHUNK_OVERLAP", 2.0) if _a_cfg else 2.0
+                _a_tol = max(0.5, float(_a_overlap) * 2.0)
+                with getattr(self, "_last_output_timestamp_lock", nullcontext()):
+                    _a_last = getattr(self, "_last_output_timestamp", 0.0)
+                    if _a_last > 0.0 and end_ts < _a_last - _a_tol:
+                        logger.warning(
+                            "SEG_OUT: Time-jump-back DROP: end=%.2f < last=%.2f - tol=%.2f (text='%.50s')",
+                            end_ts, _a_last, _a_tol, seg_text[:50],
+                        )
+                        return False
+            except Exception as _e_da:
+                if debug_enabled:
+                    log_debug("SEG_OUT", "Time-jump-DROP-Check: %s", _e_da)
+        # END PATCH 34c-DEDUP-A
+
         if _probe:
             logger.warning(
                 "[TIMED-PROBE] BEFORE callback: start=%s end=%s text='%.50s'",
@@ -157091,6 +167449,11 @@ class AudioProcessor:
         if not disable_duplicate_check:
             with duplicate_lock:
                 flushed_set.add(seg_text)
+                # PATCH 34c-DEDUP-B: Long-term ring buffer (maxlen=2000)
+                if not hasattr(self, "_long_term_flushed"):
+                    from collections import deque as _deque_lt
+                    self._long_term_flushed = _deque_lt(maxlen=2000)
+                self._long_term_flushed.append(seg_text)
 
                 if len(flushed_set) > 50000:
                     temp = list(flushed_set)
@@ -157203,6 +167566,10 @@ class AudioProcessor:
     def _fuzzy_duplicate(self, text: str, flushed_set: set) -> bool:
         """Prüft, ob der Text einem der letzten 50 Einträge ähnlich ist."""
         recent = list(flushed_set)[-50:] if flushed_set else []
+        # PATCH 34c-DEDUP-B: Long-term ring buffer einbeziehen
+        _lt = getattr(self, "_long_term_flushed", None)
+        if _lt:
+            recent = recent + list(_lt)
         if not recent:
             return False
 
@@ -158441,6 +168808,22 @@ class AudioProcessor:
         current_offset = _total_bytes / max(1.0, bytes_per_sec)
         if _cumulative_overlap > 0.0:
             current_offset = max(0.0, current_offset - _cumulative_overlap)
+
+        # P11-P2e-DIAG: chunk 1-3, both code paths
+        if DEBUG_LEVEL >= 3:
+            log_debug(
+                "offset",
+                f"[P2E-DIAG compute] chunk={chunk_id} "
+                f"byte_off={chunk_byte_offset} "
+                f"total={self._total_bytes_processed} "
+                f"bps={bytes_per_sec:.1f} "
+                f"cum_ov={_cumulative_overlap:.3f} "
+                f"cur={current_offset:.3f} "
+                f"mono={monotonic_offset:.3f} "
+                f"exp={expected_duration} "
+                f"cap={getattr(self, '_hard_cap', None)}",
+            )
+        # END P11-P2e-DIAG
 
         if current_offset < monotonic_offset:
             if DEBUG_LEVEL >= 3:
@@ -160445,7 +170828,7 @@ class AudioProcessor:
                 except Exception:
                     pass
 
-                if self._event_bus is not None:
+                if getattr(self, "_event_bus", None) is not None:  # PATCH TEST-GUARD-EVENTBUS
                     try:
                         self._event_bus.emit(
                             "lost_chunk_saved",
@@ -165457,7 +175840,9 @@ class AudioProcessor:
                 max_workers=1,
                 thread_name_prefix="TranscribeTimeout",
                 max_queue_size=100,
-                thread_factory=daemon_thread_factory,
+                # [FIX-v47] thread_factory nicht unterstützt von OptimizedThreadPoolExecutor
+                # thread_factory=daemon_thread_factory,
+
             )
             self._transcribe_timeout_executor = new_executor
 
@@ -166011,6 +176396,12 @@ class AudioProcessor:
         logger = logging.getLogger("dragon")
         start_time = time.monotonic()
         call_id = f"start-{int(time.time() * 1000)}-{id(self)}"
+        # [FIX-v33] DIAG-STARTPROC: ERROR → DEBUG
+        logger.debug(
+            f"[DIAG-STARTPROC] start_processing AUFGERUFEN: "
+            f"is_direct_url={is_direct_url}, url={url[:80]!r}, "
+            f"kwargs_keys={list(kwargs.keys())}"
+        )
 
         if not hasattr(self, "_start_processing_lock"):
             self._start_processing_lock = threading.RLock()
@@ -166468,6 +176859,29 @@ class AudioProcessor:
 
             logger.debug("[PROCESSOR] Starting dispatcher...")
             self._start_dispatcher()
+            # [FIX-v9-STARTDISP] Post-Check nach _start_dispatcher()
+            try:
+                _post_disp = getattr(self, "_dispatcher", None)
+                _post_thr = getattr(self, "_dispatcher_thread", None)
+                # [FIX-v34] FIX-v9-Log: ERROR → DEBUG
+                logger.debug(
+                    f"[FIX-v9-STARTDISP] Nach _start_dispatcher(): "
+                    f"_dispatcher={_post_disp is not None}, "
+                    f"_dispatcher_thread={_post_thr is not None and _post_thr.is_alive() if _post_thr else False}"
+                )
+                if _post_disp is None and _post_thr is not None and _post_thr.is_alive():
+                    # [FIX-v10] Wartezeit reduziert (500ms statt 5s)
+                    import time as _t_post
+                    for _w in range(5):
+                        if getattr(self, "_dispatcher", None) is not None:
+                            logger.error(f"[FIX-v9-STARTDISP] _dispatcher nach {_w*100}ms gesetzt")
+                            break
+                        _t_post.sleep(0.1)
+                    if getattr(self, "_dispatcher", None) is None:
+                        logger.error("[FIX-v9-STARTDISP] ⚠️ _dispatcher bleibt None nach 500ms")
+            except Exception as _e4:
+                logger.error(f"[FIX-v9-STARTDISP] Fehler: {_e4}")
+            # ENDE FIX-v9-STARTDISP
             time.sleep(0.05)
 
             if not self._dispatcher_thread or not self._dispatcher_thread.is_alive():
@@ -167831,6 +178245,1262 @@ class AudioProcessor:
 
         ext = getattr(self, "_external_cancel_event", None)
         return bool(ext is not None and ext.is_set())
+
+    # ══════════════════════════════════════════════════════════════════
+    # [FIX-v37a] MIKROFON-UNTERSTÜTZUNG
+    # ══════════════════════════════════════════════════════════════════
+
+    # [FIX-v42] Virtuelle ALSA-Geräte, die keine echten Mikrofone sind.
+    #   HINWEIS: "pipewire" und "pulse" sind NICHT mehr in der Blacklist –
+    #   sie sind oft die einzigen Geräte, die unter Linux zuverlässig
+    #   funktionieren (PulseAudio/PipeWire-Bridge).
+    _VIRTUAL_MIC_NAMES = (
+        "lavrate", "samplerate", "speexrate", "speex", "upmix",
+        "vdownmix", "spdif", "dmix", "dsnoop", "null", "front",
+        "rear", "center_lfe", "side", "surround", "iec958", "hdmi",
+    )
+
+    def _resample_to_16k(self, pcm_bytes: bytes, native_rate: int) -> bytes:
+        """Resampled int16-PCM von native_rate auf 16000 Hz.
+
+        [FIX-v53] Qualitativ hochwertiges Resampling:
+          1. scipy.signal.resample_poly (FIR-Filter, Anti-Aliasing, ideal)
+          2. Fallback: soxr (sehr schnell, hohe Qualität)
+          3. Fallback: lineare Interpolation (nur Notlösung)
+
+        Bei 48000 → 16000 Hz: Downsampling-Faktor 3, muss Anti-Aliasing
+        haben sonst entstehen Alias-Frequenzen die Whisper verwirren.
+        """
+        if not pcm_bytes or native_rate == 16000:
+            return pcm_bytes
+        try:
+            import numpy as _np
+            data = _np.frombuffer(pcm_bytes, dtype=_np.int16)
+            if data.size == 0:
+                return b""
+
+            # ── 1. scipy.signal.resample_poly (FIR-Filter, ideal) ────
+            try:
+                from scipy.signal import resample_poly as _rp53
+                from math import gcd as _gcd53
+                _g = _gcd53(native_rate, 16000)
+                _up = 16000 // _g
+                _down = native_rate // _g
+                _resampled = _rp53(data.astype(_np.float32), _up, _down)
+                _clipped = _np.clip(_resampled, -32768, 32767).astype(_np.int16)
+                return _clipped.tobytes()
+            except ImportError:
+                pass  # scipy fehlt → nächster Fallback
+            except Exception as _scipy_e:
+                logger.debug("[MIC] scipy resample_poly: %s", _scipy_e)
+
+            # ── 2. soxr (schnell + hochwertig) ──────────────────────
+            try:
+                import soxr as _soxr53
+                _resampled = _soxr53.resample(
+                    data.astype(_np.float32),
+                    16000.0 / native_rate,
+                    quality="HQ",
+                )
+                _clipped = _np.clip(_resampled, -32768, 32767).astype(_np.int16)
+                return _clipped.tobytes()
+            except ImportError:
+                pass
+            except Exception as _soxr_e:
+                logger.debug("[MIC] soxr: %s", _soxr_e)
+
+            # ── 3. Lineare Interpolation (Notlösung) ────────────────
+            n_out = int(round(data.size * 16000 / native_rate))
+            if n_out <= 0:
+                return b""
+            x_old = _np.linspace(0.0, 1.0, data.size, endpoint=False)
+            x_new = _np.linspace(0.0, 1.0, n_out, endpoint=False)
+            resampled = _np.interp(x_new, x_old, data.astype(_np.float32))
+            return resampled.astype(_np.int16).tobytes()
+        except Exception:
+            return pcm_bytes
+
+    # [FIX-v53] Geräte-Klassifizierung: lesbare Labels aus rohen ALSA-Namen
+    _MIC_DEVICE_CATEGORIES = (
+        (r"arctis|steelseries|hyperx|corsair|razer|logitech|hyperx|astro", "🎧 Headset"),
+        (r"webcam|v4l2|camera|facetime|hd.*cam", "📹 Webcam"),
+        (r"usb.*audio|usb.*mic|usb_mic", "🔌 USB Mikrofon"),
+        (r"hda|realtek|alc|sof-hda|notebook|internal|skl_hda", "💻 Notebook"),
+        (r"blue.*yeti|yeti|rode|shure|samson|audio.technica", "🎙️ Studio Mikrofon"),
+        (r"bluetooth|airpods|buds|bt.*mic", "📡 Bluetooth"),
+        (r"pulse|pipewire|default|sysdefault", "🔊 System-Bridge"),
+    )
+
+    def _classify_microphone(self, name: str) -> str:
+        """[FIX-v53] Klassifiziert ein Gerät anhand des Namens.
+
+        Beispiele:
+          "Arctis Nova 3: USB Audio (hw:0,0)" → "🎧 Headset"
+          "sof-hda-dsp: - (hw:2,0)" → "💻 Notebook"
+          "Integrated_Webcam_FHD" → "📹 Webcam"
+        """
+        import re as _re53
+        _nl = (name or "").lower()
+        for _pat, _label in self._MIC_DEVICE_CATEGORIES:
+            if _re53.search(_pat, _nl):
+                return _label
+        return "🎤 Mikrofon"
+
+    def _friendly_device_label(self, device: dict) -> str:
+        """[FIX-v53] Erstellt einen lesbaren Geräte-Namen für die Combobox.
+
+        Format: "🎧 Headset – Arctis Nova 3 (ALSA, 48kHz)"
+        """
+        _name = device.get("name", "Unbekannt")
+        _hostapi = device.get("hostapi", "")
+        _rate = device.get("default_samplerate", 0)
+        _rate_str = f" ({int(_rate/1000)}kHz)" if _rate else ""
+        _host_str = f" [{_hostapi}]" if _hostapi else ""
+        _cat = self._classify_microphone(_name)
+        # Kurzer Name: alles vor ":" (bei ALSA-Geräten)
+        _short = _name.split(":")[0].strip() if ":" in _name else _name
+        return f"{_cat}: {_short}{_host_str}{_rate_str}"
+
+    def _list_microphone_devices(self) -> list[dict]:
+        """Liste aller ECHTEN Hardware-Input-Geräte via sounddevice.
+
+        [FIX-v38] Filtert virtuelle ALSA-Geräte (lavrate, speexrate,
+        upmix, default, pipewire, pulse, ...) heraus, damit der User
+        nur echte Mikrofone sieht.
+
+        Returns:
+            Liste von Dicts mit: index, name, channels, default_samplerate
+        """
+        import logging
+        logger = logging.getLogger("dragon")
+        try:
+            import sounddevice as sd
+        except ImportError:
+            logger.warning("[MIC] sounddevice nicht installiert")
+            return []
+        try:
+            devices = sd.query_devices()
+            hostapis = sd.query_hostapis()
+        except Exception as e:
+            logger.error("[MIC] query_devices fehlgeschlagen: %s", e)
+            return []
+
+        # [FIX-v43] Host-APIs auf ERROR-Level loggen (Diagnose)
+        try:
+            _hapis = sd.query_hostapis()
+            for _hi, _h in enumerate(_hapis):
+                logger.error(
+                    "[MIC] Host-API [%d]: %s (Geräte: %d, default_in=%s)",
+                    _hi, _h.get("name"), len(_h.get("devices", [])),
+                    _h.get("default_input_device"),
+                )
+        except Exception as _he:
+            logger.error("[MIC] query_hostapis fehlgeschlagen: %s", _he)
+
+        result = []
+        for i, d in enumerate(devices):
+            if d.get("max_input_channels", 0) <= 0:
+                continue
+
+            name = (d.get("name") or "").strip()
+            name_lower = name.lower()
+
+            # [FIX-v43] Nur die wirklich nutzlosen Geräte filtern.
+            #   "pipewire", "pulse", "default", "sysdefault" sind ZUGELASSEN,
+            #   weil sie auf modernen Linux-Systemen die einzigen
+            #   funktionierenden Input-Geräte sind.
+            _BLACKLIST_V43 = (
+                "lavrate", "samplerate", "speexrate", "speex", "upmix",
+                "vdownmix", "spdif", "dmix", "dsnoop", "null",
+            )
+            if any(v in name_lower for v in _BLACKLIST_V43):
+                continue
+
+            # HostAPI-Name holen (z. B. "ALSA", "PulseAudio", "PipeWire")
+            hostapi_idx = d.get("hostapi", -1)
+            hostapi_name = ""
+            try:
+                if 0 <= hostapi_idx < len(hostapis):
+                    hostapi_name = hostapis[hostapi_idx].get("name", "")
+            except Exception:
+                pass
+
+            # [FIX-v42] Host-API-Index mitliefern (für gezieltes Öffnen)
+            # [FIX-v53] Kategorie + lesbarer Name mitliefern
+            _dev_dict = {
+                "index": i,
+                "name": name or f"Device {i}",
+                "channels": d.get("max_input_channels", 1),
+                "default_samplerate": float(d.get("default_samplerate", 48000.0)),
+                "hostapi": hostapi_name,
+                "hostapi_index": hostapi_idx,
+            }
+            _dev_dict["category"] = self._classify_microphone(_dev_dict["name"])
+            _dev_dict["friendly_label"] = self._friendly_device_label(_dev_dict)
+            result.append(_dev_dict)
+        return result
+
+    def _get_default_microphone_index(self) -> int | None:
+        """Ermittelt das Default-Eingabegerät."""
+        import logging
+        logger = logging.getLogger("dragon")
+        try:
+            import sounddevice as sd
+            default = sd.default.device
+            if isinstance(default, (list, tuple)) and len(default) > 0:
+                idx = int(default[0])
+                if idx >= 0:
+                    return idx
+            if isinstance(default, int) and default >= 0:
+                return default
+        except Exception:
+            pass
+        # Fallback: erstes Input-Gerät
+        devices = self._list_microphone_devices()
+        if devices:
+            return devices[0]["index"]
+        return None
+
+    def start_microphone_processing(
+        self,
+        device_index: int | None = None,
+    ) -> bool:
+        """Startet die Mikrofon-Aufnahme (Live-Transkription + Übersetzung).
+
+        Nutzt die bestehende Pipeline (Dispatcher → Whisper → Übersetzung).
+        Nur die Audio-Quelle ist anders: sounddevice.InputStream statt FFmpeg.
+
+        Args:
+            device_index: Index des Mikrofons (None = Default-Gerät).
+
+        Returns:
+            True bei Erfolg, False bei Fehler.
+        """
+        import logging
+        import threading
+        logger = logging.getLogger("dragon")
+
+        try:
+            import sounddevice as sd
+        except ImportError:
+            logger.error("[MIC] sounddevice nicht installiert – Mikrofon nicht verfügbar")
+            return False
+
+        # ── 1. Prüfen: kein anderer Stream läuft ──────────────────────
+        with self._state_lock:
+            if self._state not in (self.State.IDLE, self.State.ERROR):
+                logger.warning(
+                    "[MIC] ⚠️ start_microphone_processing: State=%s (nicht IDLE)",
+                    self._state.name if hasattr(self._state, "name") else str(self._state),
+                )
+                return False
+
+        # ── 2. Gerät auflösen ────────────────────────────────────────
+        if device_index is None:
+            device_index = self._get_default_microphone_index()
+        if device_index is None:
+            logger.error("[MIC] ❌ Kein Mikrofon-Gerät gefunden")
+            return False
+
+        # ── 3. State → STARTING ──────────────────────────────────────
+        self._is_microphone = True
+        self._mic_device_index = device_index
+        self._state = self.State.STARTING
+        self._stop_event.clear()
+        self._processing_token = object()
+        self._mic_overflows = 0
+        self._mic_chunks_total = 0
+        self._mic_bytes_total = 0
+        logger.info("[MIC] 🎤 Mikrofon-Start: Gerät=%d", device_index)
+
+        # ── 4. Executors + Dispatcher starten (wie start_processing) ─
+        # [FIX-v39] Diagnose: transcription_engine prüfen
+        _te = getattr(self, "transcription_engine", None) or getattr(self, "_transcription_engine", None)
+        if _te is None:
+            logger.error("[MIC] ❌ transcription_engine ist None – Transkription wird scheitern!")
+        else:
+            _avail = None
+            try:
+                if hasattr(_te, "is_available"):
+                    _avail = _te.is_available()
+                elif hasattr(_te, "available"):
+                    _avail = _te.available
+            except Exception as _e:
+                _avail = f"<error: {_e}>"
+            logger.info(
+                "[MIC] 🎤 transcription_engine=%s, available=%s",
+                type(_te).__name__, _avail,
+            )
+
+        try:
+            self._init_transcription_executor()
+            self._init_translation_executor()
+            # [FIX-v44] Timeout-Executor auch initialisieren
+            #   (fehlte bisher → "Timeout-Executor ist None")
+            try:
+                if hasattr(self, "_init_timeout_executor"):
+                    self._init_timeout_executor()
+                    logger.error("[MIC] ✅ Timeout-Executor initialisiert")
+                else:
+                    from concurrent.futures import ThreadPoolExecutor
+                    self._transcribe_timeout_executor = ThreadPoolExecutor(
+                        max_workers=1,
+                        thread_name_prefix="TranscribeTimeout",
+                    )
+                    logger.error("[MIC] ✅ Timeout-Executor (Fallback) erstellt")
+            except Exception as _to_e:
+                logger.error("[MIC] ⚠️ Timeout-Executor-Init: %s", _to_e)
+
+            if hasattr(self, "_start_dispatcher"):
+                self._start_dispatcher()
+        except Exception as e:
+            logger.error("[MIC] ❌ Executor/Dispatcher-Start fehlgeschlagen: %s", e)
+            self._state = self.State.ERROR
+            self._is_microphone = False
+            return False
+
+        # ── 5. sounddevice-Stream öffnen (Callback-basiert) ──────────
+        # [FIX-v40] Callback-Stream statt blockierendem read().
+        #   read() blockiert → ALSA-Puffer läuft voll → XRUN-Overflows.
+        #   Callback wird von PortAudio aufgerufen, sobald Daten da sind
+        #   → kein Overflow möglich.
+        native_rate = 16000
+        try:
+            dev_info = sd.query_devices(device_index)
+            native_rate = int(dev_info.get("default_samplerate", 48000))
+            if native_rate <= 0:
+                native_rate = 48000
+        except Exception as e:
+            logger.warning("[MIC] native Samplerate nicht ermittelbar: %s", e)
+            native_rate = 48000
+
+        self._mic_native_rate = native_rate
+        chunk_seconds = float(getattr(self, "_mic_chunk_seconds", 5.0))
+        # Ziel-Chunk-Größe in Bytes (16-bit mono): native_rate * chunk_seconds * 2
+        self._mic_target_chunk_bytes = int(native_rate * chunk_seconds) * 2
+        self._mic_callback_buffer = bytearray()
+
+        logger.error(
+            "[MIC] 🎤 Öffne Stream (callback): Gerät=%d, native_rate=%d Hz, "
+            "chunk_seconds=%.1f, target_bytes=%d",
+            device_index, native_rate, chunk_seconds, self._mic_target_chunk_bytes,
+        )
+
+        # ── Engine-Lookup (aus self, controller_ref, gui_ref) ───────
+        _te = getattr(self, "transcription_engine", None)
+        if _te is None:
+            _te = getattr(self, "_transcription_engine", None)
+        if _te is None:
+            logger.error("[MIC] ❌ transcription_engine ist None – suche Fallback")
+            try:
+                _ctrl = getattr(self, "controller_ref", None)
+                if _ctrl is not None:
+                    _te2 = getattr(_ctrl, "transcription_engine", None)
+                    if _te2 is not None:
+                        self.transcription_engine = _te2
+                        self._transcription_engine = _te2
+                        _te = _te2
+                        logger.error("[MIC] ✅ Engine aus controller_ref: %s", type(_te2).__name__)
+                if _te is None:
+                    _gui = getattr(_ctrl, "gui_ref", None) if _ctrl else None
+                    if _gui is not None:
+                        _te3 = getattr(_gui, "transcription_engine", None)
+                        if _te3 is not None:
+                            self.transcription_engine = _te3
+                            self._transcription_engine = _te3
+                            _te = _te3
+                            logger.error("[MIC] ✅ Engine aus gui_ref: %s", type(_te3).__name__)
+            except Exception as _e:
+                logger.error("[MIC] ❌ Engine-Lookup-Fehler: %s", _e)
+        else:
+            logger.error("[MIC] ✅ transcription_engine vorhanden: %s", type(_te).__name__)
+
+        # [FIX-v41] MODELL LADEN (der eigentliche Fix für engine_unavailable!)
+        #   start_processing ruft engine.load_model(model_name) auf –
+        #   start_microphone_processing hat das bisher NICHT gemacht.
+        #   Deshalb: is_functional() = False → engine_unavailable.
+        if _te is not None:
+            try:
+                # [FIX-v51] Modell-Auswahl aus GUI holen (nicht base-Fallback)
+                #   Prioritäten:
+                #   1. GUI-Modell (self.model_var.get()) – was der User gewählt hat
+                #   2. self.current_model / self.model_name
+                #   3. settings.default_model / settings.model_size
+                #   4. Fallback: medium (nicht base – base ist zu klein für Deutsch)
+                _model_name = None
+                # 1. GUI-Modell (tk.StringVar)
+                try:
+                    _mv = getattr(self, "model_var", None)
+                    if _mv is not None and hasattr(_mv, "get"):
+                        _v = _mv.get()
+                        if _v and isinstance(_v, str):
+                            _model_name = _v
+                except Exception:
+                    pass
+                # 1b. GUI-Referenz (falls AudioProcessor nicht direkt auf GUI zeigt)
+                if not _model_name:
+                    try:
+                        _ctrl = getattr(self, "controller_ref", None)
+                        if _ctrl is not None:
+                            _gui = getattr(_ctrl, "gui_ref", None)
+                            if callable(_gui):
+                                _gui = _gui()
+                            if _gui is not None:
+                                _mv2 = getattr(_gui, "model_var", None)
+                                if _mv2 is not None and hasattr(_mv2, "get"):
+                                    _v2 = _mv2.get()
+                                    if _v2 and isinstance(_v2, str):
+                                        _model_name = _v2
+                    except Exception:
+                        pass
+                # 2. self-Attribute
+                if not _model_name:
+                    _model_name = getattr(self, "current_model", None) or getattr(
+                        self, "model_name", None
+                    )
+                # 3. Settings
+                if not _model_name:
+                    _model_name = getattr(
+                        getattr(self, "settings", None), "default_model", None
+                    ) or getattr(
+                        getattr(self, "settings", None), "model_size", None
+                    )
+                # 4. Fallback: medium (nicht base)
+                if not _model_name:
+                    _model_name = "medium"
+                logger.error(
+                    "[MIC] 🎯 Modell-Auswahl: %r (aus GUI/Settings/Fallback)",
+                    _model_name,
+                )
+                _current = None
+                try:
+                    if hasattr(_te, "get_current_model"):
+                        _current = _te.get_current_model()
+                except Exception:
+                    pass
+                if _current != _model_name:
+                    logger.error(
+                        "[MIC] 🧠 Lade Modell '%s' (aktuell: %s) ...",
+                        _model_name, _current,
+                    )
+                    try:
+                        _te.load_model(_model_name, set_active=True)
+                        logger.error("[MIC] ✅ Modell '%s' geladen", _model_name)
+                    except Exception as _lm:
+                        logger.error("[MIC] ❌ load_model('%s') fehlgeschlagen: %s", _model_name, _lm)
+                else:
+                    logger.error("[MIC] ✅ Modell '%s' bereits geladen", _model_name)
+                # Prüfen, ob Engine jetzt funktional ist
+                try:
+                    _func = _te.is_functional() if hasattr(_te, "is_functional") else None
+                    logger.error("[MIC] 🔍 is_functional() = %s", _func)
+                except Exception as _e:
+                    logger.error("[MIC] ⚠️ is_functional() Prüfung: %s", _e)
+            except Exception as _me:
+                logger.error("[MIC] ❌ Modell-Laden fehlgeschlagen: %s", _me)
+
+        # ── Stream öffnen (Callback) ─────────────────────────────────
+        # [FIX-v42] Host-API explizit ermitteln + Stereo + latency=None
+        #   Grund: PortAudio wählt standardmäßig eine Host-API (z.B.
+        #   PulseAudio), unter der das ALSA-Gerät nicht registriert ist
+        #   → "host API not found". Wir öffnen das Gerät mit der
+        #   Host-API, unter der es tatsächlich registriert ist.
+        _hostapi_idx = None
+        try:
+            _dinfo = sd.query_devices(device_index)
+            _hostapi_idx = _dinfo.get("hostapi", None)
+        except Exception:
+            pass
+
+        if _hostapi_idx is not None:
+            try:
+                _hapi_name = sd.query_hostapis(_hostapi_idx).get("name", "?")
+                logger.error(
+                    "[MIC] 🔍 Gerät %d ist unter Host-API '%s' (idx=%d) registriert",
+                    device_index, _hapi_name, _hostapi_idx,
+                )
+            except Exception:
+                pass
+
+        # [FIX-v53] Plattformabhängige Kandidaten.
+        #   Linux: pulse, pipewire, default (PipeWire-Bridges) zuerst
+        #   Windows: WASAPI (Standard), dann DirectSound
+        #   macOS: CoreAudio (Standard)
+        _is_linux = sys.platform.startswith("linux")
+        _is_macos = sys.platform == "darwin"
+        _is_windows = sys.platform.startswith("win")
+
+        _candidates = [
+            {"device": device_index, "channels": 2, "latency": None},
+            {"device": device_index, "channels": 1, "latency": None},
+            {"device": device_index, "channels": 2, "latency": 0.1},
+        ]
+
+        # Linux: PipeWire/PulseAudio-Bridges als Fallback
+        if _is_linux:
+            for _str_dev in ("pulse", "pipewire", "default"):
+                _candidates.append({
+                    "device": _str_dev,
+                    "channels": 2,
+                    "latency": None,
+                })
+                _candidates.append({
+                    "device": _str_dev,
+                    "channels": 1,
+                    "latency": None,
+                })
+
+        # Windows: DirectSound als Fallback (wenn WASAPI scheitert)
+        if _is_windows:
+            for _str_dev in ("default", "DirectSound: default"):
+                _candidates.append({
+                    "device": _str_dev,
+                    "channels": 2,
+                    "latency": None,
+                })
+
+        # macOS: coreaudio default
+        if _is_macos:
+            for _str_dev in ("default",):
+                _candidates.append({
+                    "device": _str_dev,
+                    "channels": 2,
+                    "latency": None,
+                })
+        # [FIX-v43] String-Kandidaten: pulse / pipewire / default
+        #   Wenn die PortAudio-Binary in der venv kein PulseAudio-HostAPI
+        #   hat, schlägt device=0 (ALSA) fehl, weil PipeWire das Gerät hält.
+        #   Diese Kandidaten probieren die Bridge-Geräte direkt.
+        for _str_dev in ("pulse", "pipewire", "default"):
+            _candidates.append({
+                "device": _str_dev,
+                "channels": 2,
+                "latency": None,
+            })
+
+        # ALSA-Gerätenamen als Fallback (plughw:0,0 etc.)
+        try:
+            _dev_name = (sd.query_devices(device_index).get("name") or "").strip()
+            if "hw:" in _dev_name or "plughw:" in _dev_name:
+                _candidates.append({
+                    "device": _dev_name,
+                    "channels": 2,
+                    "latency": None,
+                })
+        except Exception:
+            pass
+
+        _opened = False
+        _last_err = None
+        for _cand in _candidates:
+            try:
+                self._mic_channels = _cand["channels"]
+                self._mic_stream = sd.InputStream(
+                    device=_cand["device"],
+                    samplerate=native_rate,
+                    channels=_cand["channels"],
+                    dtype="int16",
+                    blocksize=0,
+                    latency=_cand["latency"],
+                    callback=self._microphone_callback,
+                )
+                self._mic_stream.start()
+                _opened = True
+                logger.error(
+                    "[MIC] ✅ Stream geöffnet: device=%r, rate=%d Hz, "
+                    "channels=%d, latency=%r",
+                    _cand["device"], native_rate, _cand["channels"],
+                    _cand["latency"],
+                )
+
+                # [FIX-v52] PipeWire-Source-Diagnose + Auto-Switch auf Arctis
+                #   Wenn der User "Arctis Nova 3" gewählt hat (oder einen
+                #   anderen Hardware-Namen), aber die Default-Source das
+                #   interne Mic ist → versuchen wir, die Arctis-Source
+                #   zur Default-Source zu machen (wpctl set-default).
+                try:
+                    import shutil as _sh52
+                    import subprocess as _sub52
+                    if _sh52.which("wpctl"):
+                        # 1. Aktuelle Default-Source
+                        _r52 = _sub52.run(
+                            ["wpctl", "inspect", "@DEFAULT_AUDIO_SOURCE@"],
+                            capture_output=True, text=True, timeout=2,
+                        )
+                        _current_name = ""
+                        if _r52.returncode == 0:
+                            for _l in _r52.stdout.splitlines():
+                                _ls = _l.strip()
+                                if _ls.startswith("* node.description") or _ls.startswith("* node.name"):
+                                    _current_name = _ls
+                                    break
+                            if _current_name:
+                                logger.error(
+                                    "[MIC] 🔍 Aktuelle Default-Source: %s",
+                                    _current_name,
+                                )
+
+                        # 2. Prüfen ob User ein Hardware-Mic gewählt hat
+                        #   ("Arctis", "USB", "Headset" im Namen)
+                        _want_hw = any(
+                            k.lower() in (str(_cand.get("device", "")) + " " +
+                                          (sd.query_devices(_cand["device"]).get("name", "")
+                                           if isinstance(_cand["device"], int)
+                                           else str(_cand["device"]))).lower()
+                            for k in ("Arctis", "USB", "Headset", "Mic")
+                        )
+
+                        # 3. Wenn Default-Source = internes Mic (sof-hda-dsp /
+                        #   "Headset Mono" / "Digital Microphone") UND User will
+                        #   Hardware-Mic → versuche Source zu wechseln.
+                        _is_internal = any(
+                            k in _current_name.lower()
+                            for k in ("sof-hda-dsp", "digital_microphone",
+                                      "headset_mono_microphone",
+                                      "internal")
+                        )
+                        if _want_hw and _is_internal:
+                            # Suche alle Sources mit passendem Namen (Arctis)
+                            _r52b = _sub52.run(
+                                ["wpctl", "status"],
+                                capture_output=True, text=True, timeout=2,
+                            )
+                            if _r52b.returncode == 0:
+                                _cand_id = None
+                                _in_sources = False
+                                for _l in _r52b.stdout.splitlines():
+                                    if "├─ Sources:" in _l or "└─ Sources:" in _l:
+                                        _in_sources = True
+                                        continue
+                                    if _in_sources:
+                                        if "├─" in _l or "└─" in _l:
+                                            break
+                                        if any(k in _l.lower() for k in (
+                                            "arctis", "nova 3", "usb audio"
+                                        )):
+                                            # Extrahiere die ID (z.B. "58.")
+                                            import re as _re52
+                                            _m52 = _re52.search(
+                                                r"(\d+)\.\s", _l
+                                            )
+                                            if _m52:
+                                                _cand_id = _m52.group(1)
+                                                break
+
+                                if _cand_id:
+                                    logger.error(
+                                        "[MIC] 🔧 Wechsle Default-Source zu "
+                                        "Arctis (ID %s)...", _cand_id
+                                    )
+                                    _r52c = _sub52.run(
+                                        ["wpctl", "set-default", _cand_id],
+                                        capture_output=True, text=True, timeout=2,
+                                    )
+                                    if _r52c.returncode == 0:
+                                        logger.error(
+                                            "[MIC] ✅ Default-Source auf "
+                                            "Arctis umgestellt (wpctl set-default %s)",
+                                            _cand_id,
+                                        )
+                                        # Kurz warten + erneut prüfen
+                                        import time as _t52
+                                        _t52.sleep(0.3)
+                                        _r52d = _sub52.run(
+                                            ["wpctl", "inspect", "@DEFAULT_AUDIO_SOURCE@"],
+                                            capture_output=True, text=True, timeout=2,
+                                        )
+                                        for _l in _r52d.stdout.splitlines():
+                                            _ls = _l.strip()
+                                            if _ls.startswith("* node.description"):
+                                                logger.error(
+                                                    "[MIC] ✅ Neue Default-Source: %s",
+                                                    _ls,
+                                                )
+                                                break
+                                    else:
+                                        logger.warning(
+                                            "[MIC] ⚠️ wpctl set-default fehlgeschlagen: %s",
+                                            _r52c.stderr.strip(),
+                                        )
+                                else:
+                                    logger.error(
+                                        "[MIC] ⚠️ Keine Arctis-Source gefunden! "
+                                        "Bitte in pavucontrol: Configuration → "
+                                        "Arctis Nova 3 → 'Analog Stereo Duplex' "
+                                        "wählen, dann Input Devices → Arctis → "
+                                        "'Set as fallback' klicken."
+                                    )
+                except FileNotFoundError:
+                    pass  # wpctl nicht vorhanden
+                except Exception as _de52:
+                    logger.debug("[MIC] Source-Diagnose: %s", _de52)
+
+                break
+            except Exception as _e:
+                _last_err = _e
+                logger.warning(
+                    "[MIC] ⚠️ Stream-Kandidat device=%r channels=%d latency=%r "
+                    "fehlgeschlagen: %s",
+                    _cand["device"], _cand["channels"], _cand["latency"], _e,
+                )
+                try:
+                    if self._mic_stream is not None:
+                        self._mic_stream.close()
+                except Exception:
+                    pass
+                self._mic_stream = None
+
+        if not _opened:
+            logger.error(
+                "[MIC] ❌ Stream konnte nicht geöffnet werden "
+                "(alle %d Kandidaten versucht): %s",
+                len(_candidates), _last_err,
+            )
+            self._state = self.State.ERROR
+            self._is_microphone = False
+            return False
+
+        # ── 6. Kein separater Thread mehr (Callback übernimmt) ───────
+        self._mic_thread = None
+
+        # ── 7. State → PROCESSING ────────────────────────────────────
+        self._state = self.State.PROCESSING
+        self._mic_active = True
+        logger.error(
+            "[MIC] ✅ Mikrofon-Aufnahme läuft (Callback-Modus, Gerät=%d, rate=%d Hz)",
+            device_index, native_rate,
+        )
+        return True
+
+    def _ensure_executors_ready(self) -> bool:
+        """Stellt sicher, dass Transcription/Translation/Timeout-Executors laufen.
+
+        [FIX-v44] Nach einem Stream-Stop sind die Executors im SHUTDOWN.
+        Der Mikrofon-Callback sendet aber weiter Chunks → Dispatcher
+        lehnt ab mit 'Executor ist im Zustand SHUTDOWN'. Wir prüfen vor
+        jedem Chunk-Push und initialisieren neu, falls nötig.
+        """
+        import logging
+        _logger = logging.getLogger("dragon")
+        _reinit = False
+
+        # Transcription-Executor
+        # [FIX-v49] OptimizedThreadPoolExecutor hat _shutdown_done, nicht _shutdown
+        _te = getattr(self, "_transcription_executor", None)
+        _te_dead = False
+        if _te is None:
+            _te_dead = True
+        else:
+            _te_dead = bool(getattr(_te, "_shutdown_done", False))
+            # Fallback: andere plausible Attribute
+            if not _te_dead:
+                try:
+                    if hasattr(_te, "is_shutdown") and callable(_te.is_shutdown):
+                        _te_dead = bool(_te.is_shutdown())
+                except Exception:
+                    pass
+        if _te_dead:
+            _logger.error("[MIC] 🔧 Transcription-Executor SHUTDOWN – re-initialisiere")
+            try:
+                if hasattr(self, "_init_transcription_executor"):
+                    self._init_transcription_executor()
+                _reinit = True
+            except Exception as _e:
+                _logger.error("[MIC] ❌ Executor-Init: %s", _e)
+                return False
+
+        # Translation-Executor (optional – nur wenn vorhanden)
+        # [FIX-v49] gleiches Attribut-Problem
+        _tr = getattr(self, "_translation_executor", None)
+        if _tr is not None and getattr(_tr, "_shutdown_done", False):
+            try:
+                if hasattr(self, "_init_translation_executor"):
+                    self._init_translation_executor()
+                _reinit = True
+            except Exception:
+                pass
+
+        # Timeout-Executor (wird oft vergessen!)
+        # [FIX-v49] gleiches Attribut-Problem
+        _to = getattr(self, "_transcribe_timeout_executor", None)
+        if _to is None or getattr(_to, "_shutdown_done", False):
+            _logger.error("[MIC] 🔧 Timeout-Executor None/SHUTDOWN – initialisiere")
+            try:
+                if hasattr(self, "_init_timeout_executor"):
+                    self._init_timeout_executor()
+                    _reinit = True
+                else:
+                    # Fallback: direkt erstellen
+                    from concurrent.futures import ThreadPoolExecutor
+                    self._transcribe_timeout_executor = ThreadPoolExecutor(
+                        max_workers=1,
+                        thread_name_prefix="TranscribeTimeout",
+                    )
+                    _reinit = True
+                    _logger.error("[MIC] ✅ Timeout-Executor (Fallback) erstellt")
+            except Exception as _e:
+                _logger.error("[MIC] ❌ Timeout-Executor-Init: %s", _e)
+
+        if _reinit:
+            _logger.error("[MIC] ✅ Executors neu initialisiert")
+
+            # [FIX-v46] Dispatcher-Referenz + Diagnose
+            #   Vorher hat der Fix nicht gegriffen – wir wissen nicht, welche
+            #   Attribute der Dispatcher hat. Jetzt: mehr Diagnose.
+            try:
+                _disp = getattr(self, "_dispatcher", None)
+                if _disp is None:
+                    _logger.error(
+                        "[MIC] ⚠️ _dispatcher ist None – Executor-Ref-Update "
+                        "nicht möglich"
+                    )
+                else:
+                    # [FIX-v46] Diagnose: Welche Executor-Attribute hat der Dispatcher?
+                    _disp_attrs = []
+                    try:
+                        _disp_attrs = [
+                            a for a in dir(_disp)
+                            if "exec" in a.lower() or "transcri" in a.lower()
+                        ]
+                    except Exception:
+                        pass
+                    _logger.error(
+                        "[MIC] 🔍 Dispatcher-Attribute (Executor-relevant): %s",
+                        _disp_attrs[:15],
+                    )
+
+                    _new_te = getattr(self, "_transcription_executor", None)
+                    _new_to = getattr(self, "_transcribe_timeout_executor", None)
+                    _updated = []
+                    for _attr, _val in (
+                        ("_transcription_executor", _new_te),
+                        ("transcription_executor", _new_te),
+                        ("_executor", _new_te),
+                        ("executor", _new_te),
+                        ("_transcription_exec", _new_te),
+                        ("_timeout_executor", _new_to),
+                        ("timeout_executor", _new_to),
+                        ("_transcribe_timeout_executor", _new_to),
+                    ):
+                        try:
+                            if hasattr(_disp, _attr):
+                                _old = getattr(_disp, _attr, None)
+                                setattr(_disp, _attr, _val)
+                                _updated.append(
+                                    f"{_attr} (id {id(_old) if _old else 'None'}→"
+                                    f"{id(_val) if _val else 'None'})"
+                                )
+                        except Exception:
+                            pass
+                    _logger.error(
+                        "[MIC] ✅ Dispatcher-Refs aktualisiert: %s",
+                        _updated if _updated else "KEINE Treffer – Dispatcher hat keine Executor-Attribute",
+                    )
+
+                    # [FIX-v52] Dispatcher-Reset bei Executor-Reinit:
+                    #   Auch wenn der Dispatcher-Thread lebt, kann er eine
+                    #   alte (SHUTDOWN) Executor-Referenz halten. Wir stoppen
+                    #   ihn explizit + starten neu (holt dann den neuen
+                    #   Executor aus self._transcription_executor).
+                    if not _updated:
+                        _logger.error(
+                            "[MIC] 🔧 Dispatcher-Executor-Ref nicht aktualisierbar – "
+                            "Neustart des Dispatchers..."
+                        )
+                    # [FIX-v52] Immer Dispatcher neu starten (egal ob _updated)
+                    #   wenn ein Executor-Reinit passiert ist.
+                    try:
+                        _stop_ok = False
+                        if hasattr(self, "_stop_dispatcher"):
+                            try:
+                                self._stop_dispatcher()
+                                _stop_ok = True
+                            except Exception as _sd_e:
+                                _logger.warning(
+                                    "[MIC] _stop_dispatcher: %s", _sd_e
+                                )
+                        # Kleine Wartezeit, damit der alte Thread sich beendet
+                        import time as _t52
+                        _t52.sleep(0.2)
+
+                        _start_ok = False
+                        if hasattr(self, "_start_dispatcher"):
+                            try:
+                                self._start_dispatcher()
+                                _start_ok = True
+                            except Exception as _st_e:
+                                _logger.warning(
+                                    "[MIC] _start_dispatcher: %s", _st_e
+                                )
+                        if _stop_ok or _start_ok:
+                            _logger.error(
+                                "[MIC] ✅ Dispatcher neu gestartet "
+                                "(stop=%s, start=%s)",
+                                _stop_ok, _start_ok,
+                            )
+                        else:
+                            _logger.error(
+                                "[MIC] ⚠️ Dispatcher-Neustart nicht möglich – "
+                                "_stop_dispatcher/_start_dispatcher fehlen"
+                            )
+                    except Exception as _de:
+                        _logger.error("[MIC] ❌ Dispatcher-Neustart: %s", _de)
+            except Exception as _de:
+                _logger.error("[MIC] ⚠️ Dispatcher-Ref-Update: %s", _de)
+
+        return True
+
+    def _microphone_callback(self, indata, frames, time_info, status):
+        """PortAudio-Callback: Stereo→Mono, VU-Meter, Chunk-Puffer, Queue."""
+        import logging
+        _logger = logging.getLogger("dragon")
+        try:
+            if status:
+                _logger.warning("[MIC] Stream-Status: %s", status)
+            if indata is None or indata.size == 0:
+                return
+
+            # [FIX-v52] numpy global cachen (einmal pro Prozess)
+            #   `import numpy` in jedem Callback war langsam → Input-Overflow.
+            _np = getattr(self, "_numpy_module", None)
+            if _np is None:
+                try:
+                    import numpy as _np
+                    self._numpy_module = _np
+                except Exception:
+                    _np = None
+
+            # Stereo → Mono mischen
+            _ch = int(getattr(self, "_mic_channels", 1) or 1)
+            try:
+                if _np is not None and _ch == 2 and indata.ndim == 2 and indata.shape[1] == 2:
+                    _mono = indata.astype(_np.float32).mean(axis=1)
+                    _mono16 = _np.clip(_mono, -32768, 32767).astype(_np.int16)
+                    _pcm = _mono16.tobytes()
+                else:
+                    _pcm = indata.tobytes()
+            except Exception:
+                _pcm = indata.tobytes()
+
+            # [FIX-v41] VU-Meter: RMS in dBFS berechnen
+            try:
+                import numpy as _np
+                _samples = _np.frombuffer(_pcm, dtype=_np.int16).astype(_np.float32)
+                if _samples.size > 0:
+                    _rms = float(_np.sqrt(_np.mean(_samples * _samples)))
+                    if _rms > 0:
+                        _dbfs = 20.0 * _np.log10(_rms / 32768.0)
+                    else:
+                        _dbfs = -100.0
+                    self._mic_level_dbfs = float(_dbfs)
+                    self._mic_level_rms = _rms
+                else:
+                    self._mic_level_dbfs = -100.0
+                    self._mic_level_rms = 0.0
+            except Exception:
+                pass
+
+            # [FIX-v49] VU-Diagnose + GUI-Update direkt im Callback
+            #   Der after-Loop (in _update_mic_vu_meter) kann bei Exception
+            #   sterben → "Lädt..." bleibt stehen. Wir schieben das GUI-Update
+            #   sicher per _safe_after aus dem Callback an den GUI-Thread.
+            try:
+                import time as _tv49
+                _now_v49 = _tv49.monotonic()
+                _last_v49 = getattr(self, "_mic_vu_last_cb_log", 0.0)
+
+                # Immer: GUI-Update alle 100ms (VU + Status)
+                _last_gui = getattr(self, "_mic_vu_last_gui", 0.0)
+                if _now_v49 - _last_gui >= 0.1:
+                    self._mic_vu_last_gui = _now_v49
+                    try:
+                        _dbfs_g = float(getattr(self, "_mic_level_dbfs", -100.0))
+                        _rms_g = float(getattr(self, "_mic_level_rms", 0.0))
+                        _chunks_g = int(getattr(self, "_mic_chunks_total", 0))
+                        _active_g = bool(getattr(self, "_mic_active", False))
+                        _gui = getattr(self, "_gui_ref", None) or getattr(
+                            getattr(self, "controller_ref", None), "gui_ref", lambda: None
+                        )()
+                        if _gui is not None:
+                            _safe_fn = getattr(_gui, "_safe_after", None)
+                            if callable(_safe_fn):
+                                _safe_fn(
+                                    0,
+                                    lambda d=_dbfs_g, c=_chunks_g, a=_active_g:
+                                        _gui._update_mic_vu_state(d, c, a),
+                                )
+                    except Exception:
+                        pass
+
+                # Immer: Diagnose alle 5s (ERROR-Level)
+                if _now_v49 - _last_v49 >= 5.0:
+                    _dbfs_v49 = float(getattr(self, "_mic_level_dbfs", -100.0))
+                    _rms_v49 = float(getattr(self, "_mic_level_rms", 0.0))
+                    _chunks_v49 = int(getattr(self, "_mic_chunks_total", 0))
+                    self._mic_vu_last_cb_log = _now_v49
+                    _logger.error(
+                        "🎤 [VU-CB] dBFS=%.1f, RMS=%.1f, chunks=%d "
+                        "(grün=-30..-6, rot=>-6, grau=<-30)",
+                        _dbfs_v49, _rms_v49, _chunks_v49,
+                    )
+                    # [FIX-v55] Mute-Detection: dBFS < -55 UND RMS < 50
+                    #   Der Mute-Fingerprint: Software-Lautstärke kann 100% sein,
+                    #   aber wenn der Hardware-Mute-Taster gedrückt ist, kommt
+                    #   nur Grundrauschen (RMS < 50, dBFS < -55).
+                    #   Das ist der Unterschied zwischen "zu leise" und "stumm".
+                    # [FIX-v55c] Mute-Detection NUR im echten Stream-Modus.
+                    #   Während der Test-Button läuft, ist _mic_test_active=True
+                    #   → wir zeigen keine "STUMM"-Warnung (der Test prüft
+                    #   selbst mit eigener Bewertung).
+                    if (
+                        _dbfs_v49 < -55.0
+                        and _rms_v49 < 50.0
+                        and _chunks_v49 > 0
+                        and not getattr(self, "_mic_test_active", False)
+                        and not getattr(self, "_mic_mute_warned", False)
+                    ):
+                        self._mic_mute_warned = True
+                        _logger.error(
+                            "🎤 [VU-CB] 🔇 MIKROFON STUMM (dBFS=%.1f, RMS=%.1f)\n"
+                            "   Das ist KEIN 'zu leise' – das ist MUTE!\n"
+                            "   Prüfe in dieser Reihenfolge:\n"
+                            "   1. Hardware-Mute-Taster am Headset (linke Ohrmuschel)\n"
+                            "   2. Linux-Audio-Einstellungen: Mute-Symbol (durchgestrichenes Mikro)\n"
+                            "   3. pavucontrol → Input Devices → Arctis → Mute-Button\n"
+                            "   4. wpctl status | grep -i arctis → ist die Source muted?",
+                            _dbfs_v49, _rms_v49,
+                        )
+                    elif _dbfs_v49 < -50.0 and _chunks_v49 > 0:
+                        # Zu leise, aber nicht stumm
+                        if not getattr(self, "_mic_loudness_warned", False):
+                            self._mic_loudness_warned = True
+                            _logger.error(
+                                "🎤 [VU-CB] ⚠️ Signal ZU LEISE (dBFS=%.1f, RMS=%.1f). "
+                                "Mikrofon-Lautstärke erhöhen!\n"
+                                "   1. pavucontrol → Input Devices → Lautstärke 100%%\n"
+                                "   2. alsamixer → F4 (Capture) → Pegel hoch\n"
+                                "   3. Test: arecord -D pulse -f S16_LE -r 48000 -c 2 -d 5 /tmp/t.wav",
+                                _dbfs_v49, _rms_v49,
+                            )
+                        else:
+                            _logger.debug(
+                                "🎤 [VU-CB] ⚠️ Signal leise (dBFS=%.1f)",
+                                _dbfs_v49,
+                            )
+            except Exception:
+                pass
+
+            # Puffer füllen
+            self._mic_callback_buffer.extend(_pcm)
+            if len(self._mic_callback_buffer) < self._mic_target_chunk_bytes:
+                return
+            chunk_bytes = bytes(
+                self._mic_callback_buffer[:self._mic_target_chunk_bytes]
+            )
+            del self._mic_callback_buffer[:self._mic_target_chunk_bytes]
+
+            # Resampling auf 16000 Hz
+            try:
+                chunk_bytes = self._resample_to_16k(chunk_bytes, self._mic_native_rate)
+            except Exception:
+                pass
+
+            # [FIX-v44] Executor-Status prüfen (SHUTDOWN → neu init)
+            if not self._ensure_executors_ready():
+                return
+
+            # In Audio-Queue pushen
+            _aq = getattr(self, "_audio_queue", None) or getattr(self, "_raw_audio_queue", None)
+            if _aq is None:
+                return
+            try:
+                _aq.put(chunk_bytes, timeout=0.5)
+                self._mic_chunks_total = getattr(self, "_mic_chunks_total", 0) + 1
+            except Exception:
+                pass
+        except Exception as e:
+            _logger.error("[MIC] ❌ Callback-Fehler: %s", e)
+
+    def _microphone_loop(self) -> None:
+        """Liest Chunks aus dem Mikrofon und pusht sie in die Audio-Queue."""
+        import logging
+        import queue as _queue_module
+        logger = logging.getLogger("dragon")
+
+        # [FIX-v39] In kleinen Blöcken lesen und sammeln
+        native_rate = int(getattr(self, "_mic_native_rate", 16000) or 16000)
+        target_rate = 16000
+        chunk_seconds = float(getattr(self, "_mic_chunk_seconds", 5.0))
+        chunk_frames = int(getattr(self, "_mic_target_chunk_frames", native_rate * chunk_seconds))
+        small_block_frames = max(1, int(native_rate * 0.1))
+        _block_buffer = bytearray()
+
+        def _resample_to_16k(pcm_bytes: bytes) -> bytes:
+            """Resampled int16-PCM von native_rate auf 16000 Hz."""
+            if native_rate == target_rate:
+                return pcm_bytes
+            try:
+                import numpy as _np
+                data = _np.frombuffer(pcm_bytes, dtype=_np.int16)
+                if data.size == 0:
+                    return b""
+                # Lineare Interpolation (schnell, kein scipy nötig)
+                n_out = int(round(data.size * target_rate / native_rate))
+                if n_out <= 0:
+                    return b""
+                x_old = _np.linspace(0.0, 1.0, data.size, endpoint=False)
+                x_new = _np.linspace(0.0, 1.0, n_out, endpoint=False)
+                resampled = _np.interp(x_new, x_old, data.astype(_np.float32))
+                return resampled.astype(_np.int16).tobytes()
+            except Exception:
+                return pcm_bytes
+
+        logger.info(
+            "[MIC] 🎤 Loop gestartet (native=%d Hz → target=%d Hz, "
+            "chunk_frames=%d)",
+            native_rate, target_rate, chunk_frames,
+        )
+
+        try:
+            while not self._stop_event.is_set():
+                # [FIX-v39] Kleine Reads (100ms) bis chunk_frames erreicht
+                try:
+                    data, overflowed = self._mic_stream.read(small_block_frames)
+                except Exception as e:
+                    if self._stop_event.is_set():
+                        break
+                    logger.error("[MIC] ❌ read-Fehler: %s", e)
+                    break
+
+                if overflowed:
+                    self._mic_overflows += 1
+                    # [FIX-v52] Bei Overflow: nicht ignorieren, sondern Chunk
+                    #   trotzdem verarbeiten (wenn Daten da sind) + Warnung.
+                    #   PortAudio setzt overflowed wenn Callback zu spät kam –
+                    #   die Daten sind trotzdem gültig.
+                    _ov_cnt = self._mic_overflows
+                    if _ov_cnt <= 3 or _ov_cnt % 10 == 0:
+                        logger.warning(
+                            "[MIC] ⚠️ Audio-Overflow (total=%d) – "
+                            "Verarbeitung läuft trotzdem weiter",
+                            _ov_cnt,
+                        )
+                    # NICHT continue – wir verarbeiten die Daten
+                    if data is None or data.size == 0:
+                        continue
+
+                if data is None or data.size == 0:
+                    continue
+
+                _block_buffer.extend(data.tobytes())
+
+                # Noch nicht genug für einen Chunk? Weiter sammeln
+                if len(_block_buffer) < chunk_frames * 2:
+                    continue
+
+                chunk_bytes = bytes(_block_buffer)
+                _block_buffer.clear()
+
+                # [FIX-v38] Auf 16000 Hz resamplen (falls nötig)
+                try:
+                    chunk_bytes = _resample_to_16k(chunk_bytes)
+                except Exception:
+                    pass
+
+                self._mic_chunks_total += 1
+                self._mic_bytes_total += len(chunk_bytes)
+
+                # In bestehende Queue pushen (wie FFmpeg-Reader)
+                audio_queue = getattr(self, "_audio_queue", None) or getattr(self, "_raw_audio_queue", None)
+                if audio_queue is None:
+                    logger.error("[MIC] ❌ Keine Audio-Queue vorhanden")
+                    break
+
+                try:
+                    audio_queue.put(chunk_bytes, timeout=1.0)
+                except _queue_module.Full:
+                    logger.warning("[MIC] ⚠️ Audio-Queue voll – Chunk verworfen")
+                    continue
+
+                if self._mic_chunks_total % 10 == 0:
+                    logger.info(
+                        "[MIC] 📊 chunks=%d, bytes=%d, overflows=%d",
+                        self._mic_chunks_total,
+                        self._mic_bytes_total,
+                        self._mic_overflows,
+                    )
+        finally:
+            logger.info(
+                "[MIC] 🎤 Loop beendet (chunks=%d, bytes=%d, overflows=%d)",
+                self._mic_chunks_total,
+                self._mic_bytes_total,
+                self._mic_overflows,
+            )
+
+    def stop_microphone_processing(self, force: bool = False) -> bool:
+        """Stoppt die Mikrofon-Aufnahme sauber.
+
+        1. _stop_event setzen (Loop beendet sich)
+        2. sounddevice-Stream stoppen + schließen
+        3. stop_processing() aufrufen (Executors, Dispatcher)
+        """
+        import logging
+        logger = logging.getLogger("dragon")
+        logger.info("[MIC] 🎤 Mikrofon-Aufnahme wird gestoppt...")
+
+        # 1. Stop-Event setzen (Loop beendet sich beim nächsten read)
+        if hasattr(self, "_stop_event"):
+            self._stop_event.set()
+
+        # 2. Stream stoppen + schließen (in Thread, mit Timeout)
+        # [FIX-v43] abort()/close() können auf Linux hängen bleiben
+        #   (PortAudio blockiert in ALSA). Deshalb: in Thread + join(1s).
+        import threading as _thr43
+        _stream_ref = self._mic_stream
+        self._mic_stream = None
+        if _stream_ref is not None:
+            def _close_stream():
+                try:
+                    _stream_ref.abort()
+                except Exception as _e:
+                    logger.warning("[MIC] ⚠️ Stream-Abort-Fehler: %s", _e)
+                try:
+                    _stream_ref.close()
+                except Exception as _e:
+                    logger.warning("[MIC] ⚠️ Stream-Close-Fehler: %s", _e)
+
+            _t = _thr43.Thread(
+                target=_close_stream,
+                name="DW-MicClose",
+                daemon=True,
+            )
+            _t.start()
+            _t.join(timeout=1.0)
+            if _t.is_alive():
+                logger.warning(
+                    "[MIC] ⚠️ Stream-Close hängt (>1s) – Thread läuft im Hintergrund weiter"
+                )
+
+        # 3. Thread nur joinen, wenn er existiert (Callback-Modus hat keinen)
+        if self._mic_thread is not None and self._mic_thread.is_alive():
+            self._mic_thread.join(timeout=1.0)
+
+        self._mic_active = False
+        self._is_microphone = False
+
+        # 4. stop_processing aufrufen (Executors, Dispatcher, State → IDLE)
+        try:
+            if hasattr(self, "stop_processing"):
+                return self.stop_processing(force=force, timeout=3.0)
+        except Exception as e:
+            logger.warning("[MIC] ⚠️ stop_processing-Fehler: %s", e)
+
+        logger.info("[MIC] ✅ Mikrofon-Aufnahme gestoppt")
+        return True
+
+    # ══════════════════════════════════════════════════════════════════
+    # ENDE MIKROFON-UNTERSTÜTZUNG
+    # ══════════════════════════════════════════════════════════════════
 
     def stop_processing(
         self,
@@ -171158,6 +182828,11 @@ class AudioProcessor:
         import time
 
         logger = logging.getLogger("dragon")
+        # [FIX-v33] DIAG-PROCESSLOOP: ERROR → DEBUG
+        logger.debug(
+            f"[DIAG-PROCESSLOOP] _process_loop_enhanced AUFGERUFEN: "
+            f"url={url[:80]!r}"
+        )
         debug_level = getattr(self, "debug_level", 0)
 
         _loop_t0 = time.perf_counter()
@@ -171814,7 +183489,13 @@ class AudioProcessor:
 
                 return {
                     "title": data.get("title", "Unbekannt"),
-                    "channel": data.get("uploader", "Unbekannt"),
+                    # PATCH CHANNEL-PREFER-HANDLE: @handle bevorzugen
+                    "channel": (
+                        data.get("uploader_id")
+                        if isinstance(data.get("uploader_id"), str)
+                        and data.get("uploader_id", "").startswith("@")
+                        else data.get("uploader", data.get("channel", "Unbekannt"))
+                    ),
                     "duration": data.get("duration", 0),
                     "thumbnail": data.get("thumbnail", ""),
                     "platform": _platform,
@@ -171891,6 +183572,14 @@ class AudioProcessor:
         import psutil
 
         logger = logging.getLogger("dragon")
+        # [FIX-v33] DIAG-FFMPEGPROC auf DEBUG-Level (kein ERROR-Spam)
+        logger.debug(
+            f"[DIAG-FFMPEGPROC] _start_ffmpeg_process AUFGERUFEN: "
+            f"url={url[:80]!r}, "
+            f"audio_url={'None' if audio_url is None else audio_url[:60]!r}, "
+            f"is_live={is_live}, "
+            f"is_youtube={'youtube.com' in url.lower() or 'youtu.be' in url.lower()}"
+        )
         debug_level = getattr(self, "debug_level", 0)
         start_time = time.time()
         call_id = f"{int(start_time * 1000)}-{os.getpid()}"
@@ -171903,8 +183592,57 @@ class AudioProcessor:
             "_ffmpeg_emergency_attempts",
             0,
         )
+        # [FIX-v26] Stream-Health-Tracking (für GUI-Anzeige)
+        self._stream_health = {
+            "started_at": start_time,
+            "bytes_total": 0,
+            "chunks_total": 0,
+            "last_chunk_at": start_time,
+            "last_error": None,
+            "ytdlp_alive": True,
+            "ffmpeg_alive": True,
+            "platform_detected": None,
+        }
+        try:
+            _vl_h = url.lower() if url else ""
+            _health_platforms = (
+                ("youtube", ("youtube.com", "youtu.be")),
+                ("twitch", ("twitch.tv", "ttvnw.net")),
+                ("tiktok", ("tiktok.com", "tiktokcdn")),
+                ("kick", ("kick.com",)),
+                ("rumble", ("rumble.com",)),
+                ("facebook", ("facebook.com", "fb.watch")),
+                ("twitter", ("twitter.com", "x.com")),
+                ("instagram", ("instagram.com",)),
+                ("vimeo", ("vimeo.com",)),
+                ("dailymotion", ("dailymotion.com",)),
+            )
+            for _h_platform, _h_patterns in _health_platforms:
+                if any(_h_pat in _vl_h for _h_pat in _h_patterns):
+                    self._stream_health["platform_detected"] = _h_platform
+                    break
+        except Exception:
+            pass
 
         _is_local_source = self._is_local_file_url(url)
+
+        # ▼▼▼ [FIX audio_url-Fallback] audio_url=url bei HLS-URL ▼▼▼
+        if audio_url is None:
+            _url_l = url.lower()
+            if (
+                ".m3u8" in _url_l
+                or "ttvnw.net" in _url_l
+                or "googlevideo.com" in _url_l
+                or "manifest" in _url_l
+                or (url.startswith(("http://", "https://"))
+                    and any(ext in _url_l for ext in (".mp4", ".m4a", ".webm", ".ts")))
+            ):
+                audio_url = url
+                logger.error(
+                    f"[DIAG-FFMPEGPROC] 🔧 audio_url war None → "
+                    f"nutze url als audio_url (HLS erkannt): {url[:80]}"
+                )
+        # ▲▲▲ ENDE audio_url-Fallback ▲▲▲
 
         if debug_level >= 1:
             logger.debug("=" * 80)
@@ -172100,16 +183838,45 @@ class AudioProcessor:
                     max_attempts,
                 )
 
+            # [FIX-v26] Plattform-Erkennung erweitert
+            _live_pipe_platforms = (
+                "twitch.tv", "ttvnw.net",
+                "youtube.com", "youtu.be", "googlevideo.com",
+                "tiktok.com", "tiktokcdn.com", "tiktokv.com",
+                "kick.com", "kick.tv",
+                "rumble.com",
+                "facebook.com", "fb.watch",
+                "twitter.com", "x.com", "video.twimg.com",
+                "instagram.com", "cdninstagram.com",
+                "vimeo.com", "vimeocdn.com",
+                "dailymotion.com", "dmcdn.net",
+                "trovo.live", "dlive.tv", "odysee.com",
+            )
             _live_pipe_required = is_live and any(
-                _d in url_lower
-                for _d in (
-                    "kick.com",
-                    "twitch.tv",
-                    "rumble.com",
-                    "tiktok.com",
-                    "facebook.com",
-                    "fb.watch",
+                _d in url_lower for _d in _live_pipe_platforms
+            )
+            # [FIX-v36] TikTok-HLS auch ohne is_live → Pipe-Modus
+            #   (TikTok-HLS-URLs enthalten kein /live, brauchen aber Pipe)
+            _is_tiktok_v36 = (
+                "tiktok.com" in url_lower
+                or "tiktokcdn" in url_lower
+                or "tiktokv.com" in url_lower
+            )
+            if not _live_pipe_required and _is_tiktok_v36:
+                _live_pipe_required = True
+                logger.info(
+                    "[FFMPEG][FIX-v36] TikTok-HLS → Pipe-Modus erzwungen "
+                    "(is_live=%s, url=%s)",
+                    is_live, url_lower[:80],
                 )
+            # [FIX-v33] DIAG-ATTEMPT: ERROR → DEBUG
+            logger.debug(
+                f"[DIAG-ATTEMPT] Attempt {attempt}/{max_attempts}: "
+                f"is_live={is_live}, "
+                f"audio_url={'None' if audio_url is None else 'set'}, "
+                f"is_youtube={is_youtube}, "
+                f"_is_local_source={_is_local_source}, "
+                f"_live_pipe_required={_live_pipe_required}"
             )
             if _live_pipe_required:
                 if debug_level >= 2:
@@ -172556,15 +184323,27 @@ class AudioProcessor:
         cancel_event: threading.Event | None = None,
         **kwargs,
     ) -> subprocess.Popen | None:
-        """Startet FFmpeg direkt mit einer Audio-URL."""
+        """Startet FFmpeg direkt mit einer Audio-URL.
+
+        Header-Handling:
+          - User-Agent: moderner Chrome (für alle Plattformen)
+          - Referer/Origin: plattformspezifisch (YouTube / Twitch / TikTok)
+          - Header werden als EIN -headers-Argument übergeben (FFmpeg-Regel:
+            mehrere -headers überschreiben sich gegenseitig)
+          - \\r\\n ist Pflicht-Trenner und -Abschluss
+        """
         import contextlib
         import inspect
         import logging
+        import queue  # ▼ BUGFIX: wird in _direct_reader_loop verwendet (except queue.Full)
         import select
         import subprocess
         import threading
         import time
 
+        # logger MUSS vor allen logger-Aufrufen zugewiesen sein – sonst
+        # UnboundLocalError (Python behandelt die Variable funktionsweit
+        # als lokal, sobald sie irgendwo zugewiesen wird).
         logger = logging.getLogger("dragon")
         debug_level = getattr(self, "debug_level", 0)
         extraction_id = f"{int(time.time() * 1000)}"
@@ -172595,6 +184374,13 @@ class AudioProcessor:
         output_queue = kwargs.get("output_queue")
         video_url = kwargs.get("video_url", "") or kwargs.get("url", "")
         is_live = kwargs.get("is_live", False)
+
+        # [FIX-v33] DIAG-2-CORRECT: ERROR → DEBUG
+        logger.debug(
+            f"[DIAG-2-CORRECT] _start_ffmpeg_direct AUFGERUFEN: "
+            f"audio_url={audio_url[:80]!r}, is_live={is_live}, "
+            f"register_in_manager={register_in_manager}"
+        )
         for _collision_key in ("video_url", "url", "output_queue", "is_live"):
             kwargs.pop(_collision_key, None)
 
@@ -172689,20 +184475,60 @@ class AudioProcessor:
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) "
                     "Chrome/135.0.0.0 Safari/537.36",
-                    "-headers",
-                    "Referer: https://www.youtube.com/",
-                    "-reconnect",
-                    "1",
-                    "-reconnect_streamed",
-                    "1",
-                    "-reconnect_at_eof",
-                    "1",
-                    "-reconnect_delay_max",
-                    "30",
-                    "-probesize",
-                    "5M",
-                    "-analyzeduration",
-                    "5M",
+                ],
+            )
+
+            # ▼▼▼ Plattform-spezifische HTTP-Header (Twitch-403-Fix) ▼▼▼
+            #   Twitch/CloudFront: braucht Referer + Origin, sonst 403.
+            #   YouTube/googlevideo: braucht Referer youtube.com.
+            #   TikTok: braucht Referer + Origin tiktok.com.
+            #   Default: keine Header (manche CDNs lehnen fremde Referer ab).
+            #
+            #   FFmpeg-Regel: -headers darf nur EINMAL vorkommen – mehrere
+            #   -headers-Aufrufe überschreiben sich gegenseitig. Alle Header
+            #   werden in EINEM String mit \r\n-Trenner zusammengefasst.
+            #   Das abschließende \r\n ist zwingend erforderlich.
+            _url_lower = audio_url.lower()
+            _header_lines: list[str] = []
+            _platform = "generic"
+            if (
+                "youtube.com" in _url_lower
+                or "youtu.be" in _url_lower
+                or "googlevideo.com" in _url_lower
+            ):
+                _header_lines.append("Referer: https://www.youtube.com/")
+                _platform = "youtube"
+            elif "twitch.tv" in _url_lower or "ttvnw.net" in _url_lower:
+                _header_lines.append("Referer: https://www.twitch.tv/")
+                _header_lines.append("Origin: https://www.twitch.tv")
+                _platform = "twitch"
+            elif "tiktok.com" in _url_lower or "tiktokcdn" in _url_lower:
+                _header_lines.append("Referer: https://www.tiktok.com/")
+                _header_lines.append("Origin: https://www.tiktok.com")
+                _platform = "tiktok"
+
+            if _header_lines:
+                _headers_value = "\r\n".join(_header_lines) + "\r\n"
+                ffmpeg_cmd.extend(["-headers", _headers_value])
+                logger.debug(
+                    f"[FFMPEG-DIRECT-{extraction_id}] 🍪 Header gesetzt "
+                    f"(platform={_platform}, {len(_header_lines)} Zeile(n))",
+                )
+            else:
+                logger.debug(
+                    f"[FFMPEG-DIRECT-{extraction_id}] ℹ️ Keine plattform-"
+                    f"spezifischen Header (platform=generic)",
+                )
+            # ▲▲▲ ENDE Header-Setup ▲▲▲
+
+            ffmpeg_cmd.extend(
+                [
+                    "-reconnect", "1",
+                    "-reconnect_streamed", "1",
+                    "-reconnect_at_eof", "1",
+                    "-reconnect_delay_max", "30",
+                    "-probesize", "5M",
+                    "-analyzeduration", "5M",
                 ],
             )
 
@@ -172796,6 +184622,7 @@ class AudioProcessor:
 
         time.sleep(0.3)
         stderr_data = ""
+        # [FIX-v13] stderr lesen + auf ERROR loggen (Diagnose)
         if ff_proc.stderr:
             ready, _, _ = select.select([ff_proc.stderr], [], [], 0.5)
             if ready:
@@ -172937,7 +184764,12 @@ class AudioProcessor:
                         "url": video_url,
                         "video_url": video_url,
                         "is_live": is_live,
-                        "start_reader": not _is_local_source,
+                        # [FIX-v9] start_reader: FFmpegManager-Reader
+                        # vermeiden, wenn der Inline-Reader läuft
+                        "start_reader": False,  # _is_local_source-Fall hat eigenen Reader
+                        # [FIX-v32] pipe_mode=True – Health-Check prüft dann
+                        #   chunks_processed/bytes_read-Wachstum
+                        "pipe_mode": True,
                     }
                     for key, value in param_map.items():
                         if key in params:
@@ -172947,6 +184779,82 @@ class AudioProcessor:
                         f"[FFMPEG-DIRECT-{extraction_id}] 🔄 Registriere mit: "
                         f"{args_to_pass}",
                     )
+                    # ▼▼▼ [FIX-v9-DIAG] Vollständiger State vor register_process ▼▼▼
+                    try:
+                        _diag_ap = self
+                        _diag_attrs = [
+                            "audio_processor", "_audio_processor",
+                            "_dispatcher", "_dispatcher_thread", "_dispatcher_queue",
+                            "_raw_audio_queue", "_queue", "_dispatcher_started",
+                            "_transcription_callback", "_state"
+                        ]
+                        _diag_vals = {}
+                        for _attr in _diag_attrs:
+                            try:
+                                _val = getattr(_diag_ap, _attr, "<<missing>>")
+                                if callable(_val) and _attr.endswith("_queue"):
+                                    _diag_vals[_attr] = "<method>"
+                                elif _val is None:
+                                    _diag_vals[_attr] = "None"
+                                elif isinstance(_val, (int, float, str, bool)):
+                                    _diag_vals[_attr] = _val
+                                else:
+                                    _diag_vals[_attr] = f"<{type(_val).__name__} id={id(_val)}>"
+                            except Exception as _e:
+                                _diag_vals[_attr] = f"<<error: {_e}>>"
+                        logger.error(
+                            f"[FFMPEG-DIRECT-{extraction_id}] [FIX-v9-DIAG] "
+                            f"State-Dump: {_diag_vals}"
+                        )
+                    except Exception as _diag_e:
+                        logger.error(
+                            f"[FFMPEG-DIRECT-{extraction_id}] [FIX-v9-DIAG] "
+                            f"State-Dump Fehler: {_diag_e}"
+                        )
+                    # ▲▲▲ ENDE FIX-v9-DIAG ▲▲▲
+
+                    # ▼▼▼ [FIX-v8a] FFmpegManager.audio_processor + Dispatcher-Queue ▼▼▼
+                    try:
+                        _ap_self = self
+                        _fm_ap = getattr(ffmpeg_manager, "audio_processor", None)
+                        logger.error(
+                            f"[FFMPEG-DIRECT-{extraction_id}] 🔧 Vor register: "
+                            f"fm.ap={'None' if _fm_ap is None else str(id(_fm_ap))}, "
+                            f"self={id(_ap_self)}, "
+                            f"output_queue={'None' if output_queue is None else str(id(output_queue))}"
+                        )
+                        if _fm_ap is None:
+                            ffmpeg_manager.audio_processor = _ap_self
+                            ffmpeg_manager._audio_processor = _ap_self
+                            logger.error(
+                                f"[FFMPEG-DIRECT-{extraction_id}] 🔧 INJIZIERT: "
+                                f"ffmpeg_manager.audio_processor = self (id={id(_ap_self)})"
+                            )
+                        _disp = getattr(_ap_self, "_dispatcher", None)
+                        if _disp is None:
+                            logger.error(
+                                f"[FFMPEG-DIRECT-{extraction_id}] ⚠️ _dispatcher=None auf ap – "
+                                f"Queue-Verbindung wird scheitern!"
+                            )
+                        else:
+                            if getattr(_disp, "_queue", None) is not output_queue:
+                                _disp._queue = output_queue
+                                logger.error(
+                                    f"[FFMPEG-DIRECT-{extraction_id}] 🔧 dispatcher._queue = output_queue "
+                                    f"(id={id(output_queue)})"
+                                )
+                            if getattr(_disp, "_raw_audio_queue", None) is not output_queue:
+                                _disp._raw_audio_queue = output_queue
+                        if getattr(_ap_self, "_raw_audio_queue", None) is not output_queue:
+                            _ap_self._raw_audio_queue = output_queue
+                            logger.error(
+                                f"[FFMPEG-DIRECT-{extraction_id}] 🔧 ap._raw_audio_queue = output_queue"
+                            )
+                    except Exception as _fix_e:
+                        logger.error(
+                            f"[FFMPEG-DIRECT-{extraction_id}] ⚠️ Fix-Fehler: {_fix_e}"
+                        )
+                    # ▲▲▲ ENDE FIX-v8a ▲▲▲
                     result = ffmpeg_manager.register_process(**args_to_pass)
                     logger.debug(
                         f"[FFMPEG-DIRECT-{extraction_id}] ✅ Registrierung "
@@ -173073,11 +184981,37 @@ class AudioProcessor:
                         _direct_reader_stats["chunks"] += 1
                     except Exception:
                         pass
+                # [FIX-v30] Finale Reader-Diagnose
+                try:
+                    # [FIX-v34] Reader-Ende-Diagnose: ERROR → DEBUG
+                    logger.debug(
+                        "[PIPE][%s][FIX-v30] 📊 Reader-Ende: "
+                        "read_calls=%d, bytes_total=%d, "
+                        "chunks_flushed=%d, "
+                        "errors=%d, drops=%d, "
+                        "ff_proc.poll=%s, yt_proc.poll=%s",
+                        call_id, _v30_read_calls, _v30_bytes_total,
+                        reader_stats.get("flushed_chunks", 0),
+                        _v30_read_errors,
+                        reader_stats.get("drops", 0),
+                        ff_proc.poll() if ff_proc else "?",
+                        yt_proc.poll() if yt_proc else "?",
+                    )
+                except Exception:
+                    pass
                 with contextlib.suppress(Exception):
                     if ff_proc.stdout is not None:
                         ff_proc.stdout.close()
                 _dur = time.monotonic() - _direct_reader_stats["start"]
                 _rate = _direct_reader_stats["bytes"] / _dur if _dur > 0 else 0.0
+                with contextlib.suppress(Exception):
+                    if not hasattr(self, "_direct_reader_stats_by_pid"):
+                        self._direct_reader_stats_by_pid = {}
+                    self._direct_reader_stats_by_pid[_direct_reader_process_id] = {
+                        "flushed_chunks": _direct_reader_stats["chunks"],
+                        "bytes": _direct_reader_stats["bytes"],
+                        "read_errors": _direct_reader_stats["read_errors"],
+                    }
                 logger.info(
                     "[FFMPEG-DIRECT-%s] 📖 Reader beendet: chunks=%d, "
                     "bytes=%d, duration=%.1fs, rate=%.0f B/s, read_errors=%d",
@@ -174224,6 +186158,10 @@ class AudioProcessor:
         import time
 
         logger = logging.getLogger("dragon")
+        logger.error(
+            f"[DIAG-3a] _start_pipe_mode AUFGERUFEN: "
+            f"is_live={is_live}, platform={platform!r}"
+        )
         debug_level = getattr(self, "debug_level", 0)
 
         _start_t0 = time.perf_counter()
@@ -174852,7 +186790,7 @@ class AudioProcessor:
                 is_youtube=is_youtube,
                 normal_ending_event=normal_ending_event,
                 process_id=process_id,
-                reader_timeout=30.0,
+                reader_timeout=60.0,  # [FIX-v18] war 30.0 (Live-Stream braucht länger)
                 reader_max_retries=5,
             )
 
@@ -177727,7 +189665,8 @@ class AudioProcessor:
                 )
 
             if new_value > 50 and new_value % 10 == 0:
-                logger.warning(
+                _warn_once(
+                    "pending_transcription",
                     "Hohe Anzahl ausstehender Transkriptionen: %d Tasks (reason=%s)",
                     new_value,
                     reason,
@@ -186131,6 +198070,15 @@ class WhisperLayoutManager:
 
         self.create_compact_control_panel(input_frame)
 
+        # [FIX-v37b] Mikrofon-Steuerung (MicLive-Button + Geräteauswahl)
+        try:
+            if hasattr(self.gui_ref, "_build_microphone_controls"):
+                self.gui_ref._build_microphone_controls(input_frame)
+            else:
+                logger.warning("Mikrofon-Steuerung: _build_microphone_controls fehlt")
+        except Exception as _mic_e:
+            logger.warning("Mikrofon-Steuerung konnte nicht erstellt werden: %s", _mic_e)
+
         gui.text_container = tk.Frame(self.root, bg=theme.BG_PRIMARY)
         self.create_text_areas()
 
@@ -186428,25 +198376,56 @@ class WhisperLayoutManager:
             )
 
         gui.model_var = tk.StringVar(value=_default_model)
+        # ▼ NEU — Display-Var für lesbare Anzeige, ID bleibt in model_var
+        _display_values, _display_to_id = get_model_display_entries()
+        _id_to_display = {
+            v: k for k, v in _display_to_id.items() if v
+        }
+        gui._model_display_to_id = _display_to_id
+        gui._model_id_to_display = _id_to_display
+        gui._model_display_var = tk.StringVar()
+        _initial_display = _id_to_display.get(_default_model, _default_model)
+        gui._model_display_var.set(_initial_display)
+        gui._last_valid_model_display = _initial_display
+
         gui.model_combo = ttk.Combobox(
             model_frame,
-            textvariable=gui.model_var,
-            values=Config.WHISPER_MODELS,
+            textvariable=gui._model_display_var,
+            values=_display_values,
             style="Dark.TCombobox",
             state="readonly",
+            width=35,
         )
         gui.model_combo.pack(fill="x", expand=True)
+
+        def _enlarge_model_dropdown(_combo=gui.model_combo):
+            """Verbreitert die aufgeklappte Dropdown-Liste auf 70 Zeichen."""
+            with contextlib.suppress(Exception):
+                _pd = _combo.tk.call("ttk::combobox::PopdownWindow", _combo)
+                _lb = f"{_pd}.f.l"
+                _combo.tk.call(_lb, "configure", "-width", "70")
+
+        gui.model_combo.configure(postcommand=_enlarge_model_dropdown)
         ToolTip(
             gui.model_combo,
             "Whisper-Modell wählen.\n"
-            "Größere Modelle sind genauer, benötigen aber mehr GPU-Speicher.",
+            "Größere Modelle sind genauer, benötigen aber mehr GPU-Speicher.\n"
+            "Fine-Tunes sind auf bestimmte Sprachen spezialisiert.",
         )
 
         if getattr(gui, "demo_mode", False):
             gui.model_combo.config(state="disabled")
             gui.model_var.set("dummy (Demo)")
+            gui._model_display_var.set("dummy (Demo)")
+            gui._last_valid_model_display = "dummy (Demo)"
         elif _default_model:
             gui.model_var.set(_default_model)
+            gui._model_display_var.set(
+                _id_to_display.get(_default_model, _default_model)
+            )
+            gui._last_valid_model_display = _id_to_display.get(
+                _default_model, _default_model,
+            )
 
         if DEBUG_LEVEL >= 3:
             _logger.debug(
@@ -186563,10 +198542,13 @@ class WhisperLayoutManager:
             side="left", fill="x", expand=True, padx=4,
         )
         try:
+            # PATCH GUI-PLACEHOLDER-NEUTRAL-MAIN
             ToolTip(
                 gui.main_context_entry,
-                "z. B. Hangang, Ttukseom, Marakochi, "
-                "\u1108\u1161\u110c\u1161\u1107\u116E\u11AB = eine Frau\n"
+                "Eigene Begriffe, die im Video vorkommen — pro Komma trennen.\n"
+                "Format: einfach Namen eintragen, oder 'Original = Bedeutung'\n"
+                "fuer fremdsprachige Begriffe / Erklaerungen.\n"
+                "Beispiele: 'Markenname', 'Ortsname', 'Fachbegriff'.\n"
                 "Wird fuer Whisper, Transkript-Korrektur UND "
                 "Zusammenfassung genutzt.",
             )
@@ -186869,7 +198851,34 @@ class WhisperLayoutManager:
             "chronologische Transkription mit Zeitstempeln.",
         )
 
-        gui.model_combo.bind("<<ComboboxSelected>>", gui.on_model_change)
+        def _on_model_display_selected(event, _gui=gui):
+            """Display-Name → echte Modell-ID → on_model_change."""
+            _display = (_gui._model_display_var.get() or "").strip()
+            _real_id = _gui._model_display_to_id.get(_display, _display)
+            if not _real_id:
+                # Group-Trenner wurde geklickt — zurücksetzen
+                _prev = getattr(_gui, "_last_valid_model_display", "")
+                if _prev:
+                    _gui._model_display_var.set(_prev)
+                return
+            _gui._last_valid_model_display = _display
+            if (_gui.model_var.get() or "").strip() != _real_id:
+                _gui.model_var.set(_real_id)
+            _gui.on_model_change(event)
+
+        gui.model_combo.bind("<<ComboboxSelected>>", _on_model_display_selected)
+
+        def _on_model_var_changed(*_args, _gui=gui):
+            """Externe model_var-Änderungen → Display-Var sync."""
+            _real = (_gui.model_var.get() or "").strip()
+            if not _real:
+                return
+            _display = _gui._model_id_to_display.get(_real, _real)
+            if _gui._model_display_var.get() != _display:
+                _gui._model_display_var.set(_display)
+                _gui._last_valid_model_display = _display
+
+        gui.model_var.trace_add("write", _on_model_var_changed)
 
         if DEBUG_LEVEL >= 3:
             _logger.debug(
@@ -188809,6 +200818,15 @@ class AdvancedSettings:
     optimize_translations: bool = False
     translate_active: bool = True
 
+    # PATCH 31: V4-FIELDS-IN-DATACLASS
+    # multilingual_mode und min_confidence_for_fallback existierten
+    # seit v4 in der JSON, waren aber keine Dataclass-Felder. Dadurch
+    # hat load_from_file sie verworfen und save_to_file schrieb die
+    # Defaults zurueck. Mit dieser Deklaration bleiben sie erhalten.
+    multilingual_mode: bool = True
+    min_confidence_for_fallback: float = 0.05
+    # END PATCH 31
+
     # === PATCH F14a: summary_* als Dataclass-Felder ===
     # Diese Felder waren bisher NUR __init__-Attribute, nicht
     # dataclass-Felder. Daher wurden sie weder gespeichert noch
@@ -189106,7 +201124,7 @@ class AdvancedSettings:
         self.enable_sentence_buffering = True
 
         self.summarize_temperature = 0.1
-        self.summarize_model = "qwen2.5:7b"
+        self.summarize_model = "auto"  # P9-P1-1b (war 34e-model "qwen2.5:14b")
         self.summary_strategy = "Schnell (parallel)"
         self.summary_language = "Deutsch"
         self.summary_style = "Kompakt (3-5 Sätze)"
@@ -189133,7 +201151,8 @@ class AdvancedSettings:
         self.precision_mode = False
         self.adaptive_chunk = False
 
-        self._version = 2
+        # PATCH 31: VERSION-BUMP
+        self._version = 4
 
         self._apply_mode_overrides()
 
@@ -190398,8 +202417,18 @@ class AdvancedSettings:
         filename: str = "dragon_advanced_settings.json",
         *,
         force_reload: bool = False,
+        # PATCH 32b: DUMP-CONFIG-READONLY
+        # save_on_repair=False macht load_from_file strikt read-only:
+        # bereinigte Konfiguration wird NICHT zurueckgeschrieben.
+        # Fuer --dump-config / --doctor / Diagnose-Tools.
+        save_on_repair: bool = True,
     ) -> AdvancedSettings:
-        """Lädt die erweiterten Einstellungen von der Platte."""
+        """Lädt die erweiterten Einstellungen von der Platte.
+
+        PATCH 32b: DUMP-CONFIG-READONLY
+        ``save_on_repair=False`` => read-only; bereinigte/reparierte
+        Konfiguration bleibt nur im Speicher.
+        """
         import time
         from contextlib import suppress
         from dataclasses import MISSING, fields
@@ -190481,18 +202510,25 @@ class AdvancedSettings:
             return instance
 
         _p0 = time.perf_counter()
+        # PATCH 28: SETTINGS-VERSION-WARNING-IMPROVED
+        # Aktuell vom Code unterstützte Settings-Version.
+        # Bei Erhöhung: _migrate_data erweitern und hier anpassen.
+        CURRENT_SETTINGS_VERSION = 4
         file_version = data.get("_version", 1)
-        if file_version > 3:
+        if file_version > CURRENT_SETTINGS_VERSION:
             logger.warning(
-                f"Einstellungen haben neuere Version {file_version} – "
-                f"möglicherweise nicht vollständig kompatibel.",
+                f"Einstellungen haben neuere Version {file_version} "
+                f"(Code unterstützt bis v{CURRENT_SETTINGS_VERSION}). "
+                f"Unbekannte Felder werden ignoriert und beim nächsten Speichern entfernt. "
+                f"Bitte Software aktualisieren oder Config sichern: {file_path}"
             )
-        elif file_version < 3:
+        elif file_version < CURRENT_SETTINGS_VERSION:
             data = cls._migrate_data(data, file_version)
             logger.info(
-                f"Einstellungen von Version {file_version} auf 3 migriert.",
+                f"Einstellungen von Version {file_version} auf "
+                f"{CURRENT_SETTINGS_VERSION} migriert.",
             )
-            data["_version"] = 3
+            data["_version"] = CURRENT_SETTINGS_VERSION
         _mark("migration", _p0)
 
         chunk_duration_val = data.pop("chunk_duration", None)
@@ -190713,15 +202749,53 @@ class AdvancedSettings:
 
         total_removed = len(outdated) + len(removed_hotwords)
         if total_removed > 0:
-            logger.info(
-                f"🔧 {total_removed} veraltete(s) Feld(er) / Hotwords "
-                f"entfernt. Speichere bereinigte Konfiguration…",
-            )
-            _p0 = time.perf_counter()
-            with suppress(Exception):
-                instance.save_to_file(filename=filename)
-                logger.info("✅ Bereinigte Einstellungen gespeichert.")
-            _mark("save_cleaned", _p0)
+            # PATCH 33b: MIGRATION-DETAILED-LOGGING
+            # Konkrete Feldnamen auflisten, damit sichtbar wird, was beim
+            # Speichern verloren geht.
+            _outdated_display = ", ".join(sorted(outdated)[:15])
+            if len(outdated) > 15:
+                _outdated_display += f" … (+{len(outdated) - 15} weitere)"
+            _is_newer_file = file_version > CURRENT_SETTINGS_VERSION
+            if _is_newer_file:
+                logger.warning(
+                    "MIGRATION: %d unbekannte(s) Feld(er) in Datei "
+                    "v%s (Code v%s). Werden beim nächsten Speichern "
+                    "entfernt: %s",
+                    len(outdated), file_version,
+                    CURRENT_SETTINGS_VERSION,
+                    _outdated_display or "(keine)",
+                )
+            else:
+                logger.info(
+                    "MIGRATION: %d veraltete(s) Feld(er) entfernt: %s",
+                    len(outdated), _outdated_display or "(keine)",
+                )
+            if removed_hotwords:
+                _hw_display = ", ".join(removed_hotwords[:10])
+                if len(removed_hotwords) > 10:
+                    _hw_display += (
+                        f" … (+{len(removed_hotwords) - 10} weitere)"
+                    )
+                logger.info(
+                    "MIGRATION: %d Hotword(s) entfernt: %s",
+                    len(removed_hotwords), _hw_display,
+                )
+            # PATCH 32b: DUMP-CONFIG-READONLY
+            if save_on_repair:
+                logger.info(
+                    f"🔧 {total_removed} veraltete(s) Feld(er) / Hotwords "
+                    f"entfernt. Speichere bereinigte Konfiguration…",
+                )
+                _p0 = time.perf_counter()
+                with suppress(Exception):
+                    instance.save_to_file(filename=filename)
+                    logger.info("✅ Bereinigte Einstellungen gespeichert.")
+                _mark("save_cleaned", _p0)
+            else:
+                logger.info(
+                    f"🔧 {total_removed} veraltete(s) Feld(er) / Hotwords "
+                    f"entfernt. Nicht gespeichert (read-only Modus).",
+                )
 
         cls._cache_and_log(instance, cache_key, time.perf_counter())
 
@@ -190955,15 +203029,53 @@ class AdvancedSettings:
         """Führt Versions‑Migrationen durch.  Wird erweitert, sobald
         sich die Datenstruktur ändert.
         """
+        # PATCH 33b: MIGRATION-DETAILED-LOGGING
+        # Jeder Migrationsschritt loggt, welche Felder tatsächlich
+        # umbenannt / entfernt / verändert wurden.
         if from_version < 2:
-            data.pop("some_old_key", None)
+            _v1_removed: list[str] = []
+            _v1_renamed: list[str] = []
+            if "some_old_key" in data:
+                data.pop("some_old_key")
+                _v1_removed.append("some_old_key")
             if "old_name" in data:
                 data["new_name"] = data.pop("old_name")
+                _v1_renamed.append("old_name→new_name")
+            if _v1_removed or _v1_renamed:
+                logger.info(
+                    "MIGRATION v1→v2: entfernt=%s, umbenannt=%s",
+                    _v1_removed or "(keine)",
+                    _v1_renamed or "(keine)",
+                )
+            else:
+                logger.debug(
+                    "MIGRATION v1→v2: keine Änderungen (keine Legacy-Keys)",
+                )
 
         if from_version < 3:
             if data.get("blacklist_mode") == "word":
                 data["blacklist_mode"] = "substring"
+                logger.info(
+                    "MIGRATION v2→v3: blacklist_mode 'word'→'substring'",
+                )
+            else:
+                logger.debug(
+                    "MIGRATION v2→v3: blacklist_mode=%r (keine Änderung)",
+                    data.get("blacklist_mode"),
+                )
 
+        # PATCH 31: V4-MIGRATION-BRANCH
+        if from_version < 4:
+            logger.info(
+                "MIGRATION v3→v4: multilingual_mode und "
+                "min_confidence_for_fallback bleiben als Felder erhalten",
+            )
+        # END PATCH 31
+
+        logger.info(
+            "MIGRATION: abgeschlossen (from_version=%d, _version-Ziel=%d)",
+            from_version, 4,
+        )
         return data
 
     @classmethod
@@ -192064,7 +204176,7 @@ class AdvancedSettings:
             not isinstance(self.summarize_model, str)
             or not self.summarize_model.strip()
         ):
-            self.summarize_model = "qwen2.5:7b"
+            self.summarize_model = "auto"  # P9-P1-1b (war 34e-model "qwen2.5:14b")
             changes.append(f"summarize_model: {old} -> {self.summarize_model}")
 
         old = self.summary_strategy
@@ -192246,7 +204358,7 @@ class AdvancedSettings:
             not isinstance(self.summarize_model, str)
             or not self.summarize_model.strip()
         ):
-            self.summarize_model = "qwen2.5:7b"
+            self.summarize_model = "auto"  # P9-P1-1b (war 34e-model "qwen2.5:14b")
 
     def _validate_ollama_model(self) -> None:
         """Setzt ein gültiges Ollama‑Modell."""
@@ -192324,7 +204436,10 @@ class AdvancedSettings:
         """
         return {
             # === PATCH F14c: version bump to 4 ===
-            "_version": 4,
+            # PATCH 31a2: VERSION-NOT-HARDCODED
+            # _version nicht hardcoden, sondern aus self._version lesen,
+            # damit kuenftige Versionsbumps automatisch greifen.
+            "_version": getattr(self, "_version", 4),
             # === END PATCH F14c ===
             "beam_size": self.beam_size,
             "temperature": self.temperature,
@@ -192414,6 +204529,9 @@ class AdvancedSettings:
                 "min_confidence_for_fallback",
                 0.05,
             ),
+            # PATCH 31a: F601-FIX-VERSION
+            # _version wird bereits weiter oben im Dict persistiert;
+            # hier kein zweiter Eintrag (F601: repeated key literal).
         }
 
     def save_to_file(self, filename: str = "dragon_advanced_settings.json") -> bool:
@@ -193140,7 +205258,7 @@ class AdvancedSettings:
         _str_repair("suppress_tokens", [], "-1")
         _str_repair("hotwords", [], "")
         _str_repair("blacklist_mode", ["word", "substring"], "word")
-        _str_repair("summarize_model", [], "qwen2.5:7b")
+        _str_repair("summarize_model", [], "qwen2.5:14b")  # PATCH 34e-model
         _str_repair(
             "cookies_browser",
             [
@@ -193434,13 +205552,24 @@ class AdvancedSettings:
 _ADVANCED_SETTINGS_CACHE = None
 
 
-def get_advanced_settings(force_reload: bool = False) -> AdvancedSettings:
-    """Gibt die aktuellen erweiterten Einstellungen zurück (mit Fallback)."""
+def get_advanced_settings(
+    force_reload: bool = False,
+    # PATCH 32b: DUMP-CONFIG-READONLY
+    # save_on_repair=False => read-only (fuer --dump-config u.ae.).
+    save_on_repair: bool = True,
+) -> AdvancedSettings:
+    """Gibt die aktuellen erweiterten Einstellungen zurück (mit Fallback).
+
+    PATCH 32b: DUMP-CONFIG-READONLY
+    ``save_on_repair=False`` verhindert das Zurueckschreiben reparierter
+    Settings. Nur sinnvoll fuer Diagnose-Tools.
+    """
     global _ADVANCED_SETTINGS_CACHE
     if force_reload or _ADVANCED_SETTINGS_CACHE is None:
         try:
             _ADVANCED_SETTINGS_CACHE = AdvancedSettings.load_from_file(
                 force_reload=force_reload,
+                save_on_repair=save_on_repair,
             )
         except Exception as e:
             logger.critical(
@@ -193872,8 +206001,16 @@ def configure_logging(
     debug_level: int,
     debug_components: list[str],
     quiet: bool,
+    log_file: "str | None" = None,
 ) -> None:
-    """Konfiguriert das Logging basierend auf Debug‑Level und Quiet‑Modus."""
+    """Konfiguriert das Logging basierend auf Debug‑Level und Quiet‑Modus.
+
+    PATCH 32: LOG-FILE-ARG-SUPPORT
+    ``log_file`` reicht die CLI-Option ``--log-file`` an den Root-Logger
+    durch. Der Standard-Handler (``/tmp/dragon_logs/dragon_debug.log``
+    bei ``--debug >= 2``) bleibt erhalten; ``--log-file`` ergaenzt einen
+    zusaetzlichen FileHandler am angegebenen Pfad.
+    """
     if quiet:
         log_level = logging.ERROR
     elif debug_level >= 1:
@@ -193889,6 +206026,30 @@ def configure_logging(
 
     if not logging.getLogger().handlers:
         logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
+
+    # PATCH 32: LOG-FILE-ARG-SUPPORT
+    # Zusaetzlicher FileHandler fuer --log-file. Default-Handler in
+    # /tmp/dragon_logs/ (falls aktiv) bleibt bestehen.
+    if log_file:
+        try:
+            _lf_path = Path(log_file).expanduser()
+            _lf_path.parent.mkdir(parents=True, exist_ok=True)
+            _file_handler = logging.FileHandler(
+                _lf_path, mode="a", encoding="utf-8",
+            )
+            _file_handler.setLevel(logging.DEBUG)
+            _file_handler.setFormatter(
+                logging.Formatter(
+                    "[%(asctime)s.%(msecs)03d] [%(levelname)s] %(message)s",
+                    datefmt="%H:%M:%S",
+                ),
+            )
+            logging.getLogger().addHandler(_file_handler)
+        except (OSError, ValueError) as _exc:
+            logging.getLogger().warning(
+                "--log-file %r konnte nicht geoeffnet werden: %s",
+                log_file, _exc,
+            )
 
     dragonlogger = logging.getLogger("dragon")
     dragonlogger.setLevel(log_level)
@@ -195277,6 +207438,562 @@ def _validate_and_repair_environment(debug_level: int) -> list[str]:
     return repairs
 
 
+def _dump_effective_config() -> int:
+    """PATCH 33a: DUMP-EFFECTIVE-CONFIG
+
+    Lädt die effektive Konfiguration und gibt sie als JSON aus.
+    Zeigt Datei-Version, Code-Version, Anzahl Felder, unbekannte Felder
+    und die effektiven Werte nach Reparatur.
+    Rückgabe: 0 bei Erfolg, 1 bei Fehler (Skript-tauglich).
+    """
+    import json as _json
+    from dataclasses import asdict, fields, is_dataclass
+
+    print("=" * 70)
+    print("🐉 Dragon Whisperer - Effective Configuration Dump")
+    print(f"   Version: {__version__}")
+    print("=" * 70)
+
+    # 1. Rohdatei lesen (für _version / unknown fields)
+    config_dir = PlatformUtils.get_platform_config_dir()
+    adv_file = config_dir / "dragon_advanced_settings.json"
+    raw_data: dict = {}
+    raw_file_version = None
+    raw_field_count = 0
+
+    if adv_file.exists():
+        try:
+            with open(adv_file, encoding="utf-8") as fh:
+                raw_data = _json.load(fh)
+            raw_file_version = raw_data.get("_version")
+            raw_field_count = len(raw_data)
+            logger.info(
+                "DUMP: Config gelesen: %s (%d Felder, _version=%r)",
+                adv_file, raw_field_count, raw_file_version,
+            )
+        except (OSError, _json.JSONDecodeError) as e:
+            logger.warning("DUMP: Config nicht lesbar: %s", e)
+            print(f"⚠️  Konnte Config-Datei nicht lesen: {e}")
+    else:
+        print(f"ℹ️  Keine Config-Datei vorhanden: {adv_file}")
+        logger.info("DUMP: Keine Config-Datei vorhanden: %s", adv_file)
+
+    # 2. Effektive Settings laden (mit Reparatur)
+    get_advanced_settings = globals().get("get_advanced_settings")
+    if get_advanced_settings is None:
+        print("❌ get_advanced_settings() nicht im Modul-Scope gefunden")
+        logger.error("DUMP: get_advanced_settings() fehlt")
+        return 1
+
+    try:
+        # PATCH 32b: DUMP-CONFIG-READONLY
+        # force_reload=True umgeht den Cache, save_on_repair=False
+        # macht den Aufruf strikt read-only.
+        settings = get_advanced_settings(
+            force_reload=True,
+            save_on_repair=False,
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"❌ Fehler beim Laden der effektiven Settings: {e}")
+        logger.exception("DUMP: Fehler beim Laden der effektiven Settings")
+        return 1
+
+    # 3. Metriken
+    print()
+    print("📊 Config-Metriken:")
+    print(f"  Datei:                  {adv_file}")
+    print(f"  Datei existiert:        {'✅' if adv_file.exists() else '❌'}")
+    print(f"  Felder in Datei:        {raw_field_count}")
+    print(
+        "  _version in Datei:      "
+        f"{raw_file_version if raw_file_version is not None else 'nicht vorhanden (→ 1)'}"
+    )
+
+    expected_version = getattr(settings, "SETTINGS_VERSION", None) or 3
+    print(f"  Code unterstützt bis:   v{expected_version}")
+    if raw_file_version is not None and raw_file_version > expected_version:
+        print(
+            f"  ⚠️  WARNUNG: Datei-Version {raw_file_version} > Code-Version v{expected_version}"
+        )
+
+    # 4. Effektive Werte als JSON
+    if is_dataclass(settings):
+        try:
+            effective_dict = asdict(settings)
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️  asdict() fehlgeschlagen: {e}")
+            effective_dict = {
+                fld.name: getattr(settings, fld.name, None)
+                for fld in fields(settings)
+                if hasattr(settings, fld.name)
+            }
+    else:
+        effective_dict = {
+            k: getattr(settings, k, None)
+            for k in dir(settings)
+            if not k.startswith("_")
+        }
+
+    print()
+    print(f"📋 Effektive Einstellungen ({len(effective_dict)} Felder):")
+    try:
+        print(
+            _json.dumps(
+                effective_dict, indent=2, ensure_ascii=False, default=str
+            )
+        )
+    except (TypeError, ValueError) as e:
+        print(f"⚠️  JSON-Serialisierung fehlgeschlagen: {e}")
+        for k, v in effective_dict.items():
+            print(f"  {k} = {v!r}")
+
+    logger.info(
+        "DUMP: %d effektive Felder ausgegeben (Datei-Version=%r, Code-Version=v%d)",
+        len(effective_dict), raw_file_version, expected_version,
+    )
+    return 0
+
+
+def _run_doctor(quiet: bool = False) -> int:
+    """PATCH 29: DOCTOR-DIAGNOSE
+
+    Read-only vollstaendige Diagnose. Triggert keinen Settings-Save
+    und startet keine GUI. Exit-Code:
+      0 = lauffaehig (Warnungen erlaubt)
+      1 = Fehler (blockierend)
+    """
+    _p = (lambda *a, **k: None) if quiet else print
+
+    _p("\U0001f409 Dragon Whisperer \u2014 Diagnose")
+    _p("\u2500" * 32)
+    _p(f"Version:      {__version__}")
+    _p(f"Python:       {sys.version.split()[0]}")
+    _p(f"Executable:   {sys.executable}")
+    _p(f"Platform:     {SYSTEM} {'ARM' if IS_ARM else 'x86'}")
+    _p(f"Working Dir:  {os.getcwd()}")
+    _p()
+
+    errors = 0
+    warnings = 0
+
+    # ── 1) Settings (read-only, ohne get_advanced_settings) ──────────
+    _p("[1/4] Settings")
+    try:
+        config_dir = PlatformUtils.get_platform_config_dir()
+        adv_file = config_dir / "dragon_advanced_settings.json"
+        _p(f"  Datei:       {adv_file}")
+        if adv_file.exists():
+            import json as _json
+            try:
+                with open(adv_file, encoding="utf-8") as _fh:
+                    _raw = _json.load(_fh)
+                _fv = _raw.get("_version", 1)
+                _fc = len(_raw)
+                _code_ver = 3
+                _p(f"  Felder:      {_fc}")
+                _p(f"  Version:     Datei v{_fv}, Code v{_code_ver}")
+                if _fv > _code_ver:
+                    _p("  \u26a0\ufe0f  Datei-Version neuer als Code. "
+                       "Unbekannte Felder werden beim naechsten Speichern "
+                       "verworfen.")
+                    _p("      Empfehlung: Software aktualisieren oder "
+                       "Config sichern.")
+                    warnings += 1
+                elif _fv < _code_ver:
+                    _p("  \u2139\ufe0f  Aeltere Version wird beim Laden "
+                       "migriert.")
+            except (OSError, _json.JSONDecodeError) as e:
+                _p(f"  \u274c Datei nicht lesbar: {e}")
+                errors += 1
+        else:
+            _p("  \u2139\ufe0f  Keine Config-Datei vorhanden (Standard "
+               "wird erzeugt).")
+    except Exception as e:
+        _p(f"  \u274c Settings-Check fehlgeschlagen: {e}")
+        errors += 1
+    _p()
+
+    # ── 2) Dependencies (read-only) ──────────────────────────────────
+    _p("[2/4] Dependencies")
+    try:
+        _ffmpeg = shutil.which("ffmpeg")
+        _ytdlp = shutil.which("yt-dlp")
+        _ffplay = shutil.which("ffplay")
+        _p(f"  FFmpeg:          "
+           f"{'\u2705 ' + _ffmpeg if _ffmpeg else '\u274c fehlt'}")
+        _p(f"  yt-dlp:          "
+           f"{'\u2705 ' + _ytdlp if _ytdlp else '\u274c fehlt'}")
+        _p(f"  ffplay:          "
+           f"{'\u2705 ' + _ffplay if _ffplay else '\u26a0\ufe0f  fehlt'}")
+        _p(f"  Tkinter:         "
+           f"{'\u2705' if GUI_AVAILABLE else '\u274c'}")
+        _p(f"  faster-whisper:  "
+           f"{'\u2705' if WHISPER_AVAILABLE else '\u274c'}")
+        _p(f"  NumPy:           "
+           f"{'\u2705' if NUMPY_AVAILABLE else '\u274c'}")
+        _p(f"  PyTorch:         "
+           f"{'\u2705' if TORCH_AVAILABLE else '\u274c'}")
+        _p(f"  deep-translator: "
+           f"{'\u2705' if TRANSLATOR_AVAILABLE else '\u274c'}")
+        _p(f"  SciPy:           "
+           f"{'\u2705' if SCIPY_AVAILABLE else '\u274c'}")
+        if not _ffmpeg or not _ytdlp:
+            errors += 1
+        if not WHISPER_AVAILABLE or not TORCH_AVAILABLE:
+            errors += 1
+    except Exception as e:
+        _p(f"  \u274c Dependency-Check fehlgeschlagen: {e}")
+        errors += 1
+    _p()
+
+    # ── 3) Hardware (read-only) ──────────────────────────────────────
+    _p("[3/4] Hardware")
+    try:
+        import psutil as _ps
+        _cpu = _ps.cpu_count(logical=True) or 0
+        _ram = _ps.virtual_memory()
+        _p(f"  CPU:             {_cpu} Kerne")
+        _p(f"  RAM:             {_ram.total / (1024**3):.1f} GB "
+           f"(verfuegbar: {_ram.available / (1024**3):.1f} GB)")
+    except Exception as e:
+        _p(f"  \u26a0\ufe0f  CPU/RAM-Check fehlgeschlagen: {e}")
+    try:
+        _gpu_ok, _gpu_msg = _check_gpu_health()
+        _p(f"  GPU:             {_gpu_msg}")
+        if not _gpu_ok:
+            _p("      \u2139\ufe0f  CPU-Fallback wird verwendet "
+               "(langsamer).")
+            warnings += 1
+    except Exception as e:
+        _p(f"  \u26a0\ufe0f  GPU-Check fehlgeschlagen: {e}")
+    _p()
+
+    # ── 4) Ollama (read-only, 2s Timeout) ────────────────────────────
+    _p("[4/4] Ollama (optional, fuer Zusammenfassung)")
+    try:
+        _host = "http://localhost:11434"
+        _models = _fetch_ollama_model_names(_host, timeout=2.0)
+        if _models is None:
+            _p(f"  Status:          \u26a0\ufe0f  nicht erreichbar "
+               f"({_host})")
+            _p("      \u2139\ufe0f  Zusammenfassung nicht verfuegbar, "
+               "Rest funktioniert.")
+            warnings += 1
+        else:
+            _p(f"  Status:          \u2705 erreichbar "
+               f"({len(_models)} Modelle)")
+            _pref = "qwen2.5:14b-instruct-q3_K_M"
+            if _pref in _models:
+                _p(f"  Bevorzugt:       \u2705 {_pref} installiert")
+            else:
+                _p(f"  Bevorzugt:       \u26a0\ufe0f  {_pref} nicht "
+                   "installiert")
+                if _models:
+                    _shown = ", ".join(_models[:3])
+                    _more = (
+                        f" \u2026 (+{len(_models) - 3})"
+                        if len(_models) > 3 else ""
+                    )
+                    _p(f"      Alternative: {_shown}{_more}")
+    except Exception as e:
+        _p(f"  \u26a0\ufe0f  Ollama-Check fehlgeschlagen: {e}")
+    _p()
+
+    # ── Summary ──────────────────────────────────────────────────────
+    _p("\u2500" * 32)
+    if errors:
+        _p(f"Ergebnis: \u274c {errors} Fehler, {warnings} Warnung(en) "
+           "\u2014 NICHT lauffaehig.")
+        return 1
+    if warnings:
+        _p(f"Ergebnis: \u26a0\ufe0f  0 Fehler, {warnings} Warnung(en) "
+           "\u2014 lauffaehig.")
+        return 0
+    _p("Ergebnis: \u2705 0 Fehler, 0 Warnungen \u2014 voll "
+       "funktionsfaehig.")
+    return 0
+
+
+def _mask_url_credentials(url: str) -> str:
+    """PATCH 30: DEBUG-BUNDLE (helper)
+    Maskiert Credentials in URLs: scheme://user:pass@host -> scheme://***@host
+    """
+    if not url or not isinstance(url, str):
+        return url
+    import re as _re
+    return _re.sub(r"://[^/@]+@", "://***@", url)
+
+
+def _redact_settings_for_bundle(raw: dict) -> dict:
+    """PATCH 30: DEBUG-BUNDLE (helper)
+    Entfernt Pfade und Credentials aus AdvancedSettings fuer das Bundle.
+    """
+    import re as _re
+    out = dict(raw)
+    # allowed_dirs: konkrete Pfade durch Platzhalter ersetzen
+    if isinstance(out.get("allowed_dirs"), list):
+        out["allowed_dirs"] = [
+            _re.sub(r"/home/[^/]+", "/home/***", str(p)) if p else p
+            for p in out["allowed_dirs"]
+        ]
+    # proxy_url + ollama_host: Credentials maskieren
+    for key in ("proxy_url", "ollama_host"):
+        if isinstance(out.get(key), str):
+            out[key] = _mask_url_credentials(out[key])
+    return out
+
+
+def _find_log_files_for_bundle(log_file_override: "str | None" = None) -> list:
+    """PATCH 30: DEBUG-BUNDLE (helper)
+    Sucht dragon_debug.log in den ueblichen Verzeichnissen.
+    Liefert leere Liste, wenn keine Logs vorhanden sind.
+
+    PATCH 30c: BUNDLE-LOGFILE-OVERRIDE
+    ``log_file_override`` (aus ``--log-file``) hat Vorrang vor den
+    Standard-Kandidaten, damit auch explizit gewaehlte Log-Ziele
+    eingesammelt werden.
+    """
+    candidates = []
+    if log_file_override:
+        try:
+            _lf_path = Path(log_file_override).expanduser()
+            if _lf_path.is_file():
+                return [_lf_path]
+        except Exception:
+            pass
+    # PATCH 30b: BUNDLE-LOGDIR-TMP
+    # Primaerer Log-Ort laut configure_logging: $TMPDIR/dragon_logs.
+    # Nur aktiv, wenn DEBUG_LEVEL >= 2 and not QUIET_MODE.
+    try:
+        import tempfile as _tf
+        candidates.append(Path(_tf.gettempdir()) / "dragon_logs")
+    except Exception:
+        pass
+    try:
+        _xdg = os.environ.get("XDG_DATA_HOME")
+        if not _xdg:
+            _xdg = os.path.expanduser("~/.local/share")
+        candidates.append(Path(_xdg) / "dragonwhisperer" / "logs")
+    except Exception:
+        pass
+    try:
+        _cfg = PlatformUtils.get_platform_config_dir()
+        candidates.append(_cfg / "logs")
+        candidates.append(_cfg.parent / "dragonwhisperer" / "logs")
+    except Exception:
+        pass
+    candidates.append(
+        Path.home() / ".local" / "share" / "dragonwhisperer" / "logs"
+    )
+    found: list = []
+    for _c in candidates:
+        try:
+            if not _c.is_dir():
+                continue
+            for _f in _c.glob("*.log"):
+                if _f.is_file():
+                    found.append(_f)
+            if found:
+                break
+        except Exception:
+            continue
+    return found
+
+
+def _run_debug_bundle(
+    output_path: "str | None" = None,
+    quiet: bool = False,
+    log_file_override: "str | None" = None,
+) -> int:
+    """PATCH 30: DEBUG-BUNDLE
+
+    Erzeugt ein read-only ZIP-Bundle fuer Bug-Reports. Inhalt:
+      doctor.txt, system.txt, settings.json (redigiert),
+      logs/ (letzte 5 MB), manifest.json, README.txt
+
+    NICHT enthalten: Audio, Transkripte, Cookies, Browser-Profile.
+    Exit-Code: 0 = Bundle geschrieben, 1 = Fehler.
+    """
+    import contextlib as _cl
+    import io as _io
+    import json as _json
+    import zipfile as _zipfile
+    from datetime import datetime as _dt
+
+    _p = (lambda *a, **k: None) if quiet else print
+
+    _ts = _dt.now().strftime("%Y%m%d-%H%M%S")
+    if output_path is None:
+        output_path = f"dragon_debug_bundle_{_ts}.zip"
+    _out = Path(output_path).expanduser().resolve()
+
+    _p(f"\U0001f4e6 Erstelle Debug-Bundle: {_out}")
+
+    # 1) doctor.txt – _run_doctor in Buffer umleiten
+    _doctor_buf = _io.StringIO()
+    _doctor_rc = 1
+    try:
+        with _cl.redirect_stdout(_doctor_buf):
+            _doctor_rc = _run_doctor(quiet=False)
+    except Exception as _e:
+        _doctor_buf.write(f"ERROR in _run_doctor: {_e!r}\n")
+    _doctor_text = _doctor_buf.getvalue()
+
+    # 2) system.txt
+    _sys_lines = [
+        # PATCH 30a: F541-FIX-DEBUG-BUNDLE
+        "Dragon Whisperer Debug Bundle",
+        f"Timestamp:     {_ts}",
+        f"Version:       {__version__}",
+        f"Python:        {sys.version.split()[0]}",
+        f"Executable:    {sys.executable}",
+        f"Platform:      {SYSTEM} {'ARM' if IS_ARM else 'x86'}",
+        f"Working Dir:   {os.getcwd()}",
+    ]
+    try:
+        import hashlib as _hl
+        import socket as _sock
+        _host = _sock.gethostname()
+        _hash = _hl.sha256(_host.encode("utf-8", "replace")).hexdigest()[:8]
+        _sys_lines.append(f"Hostname-Hash: {_hash}")
+    except Exception:
+        pass
+    try:
+        import psutil as _ps
+        _sys_lines.append(
+            f"CPU-Kerne:     {_ps.cpu_count(logical=True) or '?'}"
+        )
+        _ram = _ps.virtual_memory()
+        _sys_lines.append(
+            f"RAM total:     {_ram.total / (1024**3):.1f} GB"
+        )
+        _sys_lines.append(
+            f"RAM frei:      {_ram.available / (1024**3):.1f} GB"
+        )
+    except Exception:
+        pass
+    try:
+        import torch as _t
+        if _t.cuda.is_available():
+            _sys_lines.append(f"CUDA:          {_t.version.cuda}")
+            _sys_lines.append(
+                f"GPU:           {_t.cuda.get_device_name(0)}"
+            )
+            _free, _total = _t.cuda.mem_get_info()
+            _sys_lines.append(
+                f"VRAM frei:     {_free / (1024**3):.1f} GB / "
+                f"{_total / (1024**3):.1f} GB"
+            )
+    except Exception:
+        pass
+    _system_text = "\n".join(_sys_lines) + "\n"
+
+    # 3) settings.json – redigiert (read-only, kein Save!)
+    _settings_text = "{}"
+    try:
+        _cfg = PlatformUtils.get_platform_config_dir()
+        _adv = _cfg / "dragon_advanced_settings.json"
+        if _adv.exists():
+            with open(_adv, encoding="utf-8") as _fh:
+                _raw = _json.load(_fh)
+            _redacted = _redact_settings_for_bundle(_raw)
+            _settings_text = _json.dumps(
+                _redacted, indent=2, ensure_ascii=False,
+            )
+        else:
+            _settings_text = '{"_note": "keine dragon_advanced_settings.json"}'
+    except Exception as _e:
+        _settings_text = _json.dumps({"error": f"load failed: {_e}"})
+
+    # 4) Logs (max 5 MB pro Datei, tail-cut)
+    # PATCH 30c: BUNDLE-LOGFILE-OVERRIDE
+    _log_files = _find_log_files_for_bundle(log_file_override)
+    _max_bytes = 5 * 1024 * 1024
+    _logs_payload: list = []  # (name, bytes)
+    for _lf in _log_files:
+        try:
+            _size = _lf.stat().st_size
+            with open(_lf, "rb") as _fh:
+                if _size > _max_bytes:
+                    _fh.seek(-_max_bytes, 2)
+                    _data = b"[...tail-cut: 5 MB max...]\n" + _fh.read()
+                else:
+                    _data = _fh.read()
+            _logs_payload.append((f"logs/{_lf.name}", _data))
+        except Exception as _e:
+            _logs_payload.append(
+                (f"logs/{_lf.name}.error.txt",
+                 f"could not read: {_e}".encode("utf-8"))
+            )
+
+    # 5) manifest.json
+    _manifest = {
+        "timestamp": _ts,
+        "version": __version__,
+        "python": sys.version.split()[0],
+        "platform": SYSTEM,
+        "doctor_exit_code": _doctor_rc,
+        "log_files_count": len(_logs_payload),
+        "contains": [
+            "doctor.txt", "system.txt",
+            "settings.json (redacted)", "manifest.json",
+            "README.txt", "logs/ (if present)",
+        ],
+        "excludes": [
+            "audio", "transcripts",
+            "cookies (browser)", "browser profiles",
+        ],
+    }
+    _manifest_text = _json.dumps(
+        _manifest, indent=2, ensure_ascii=False,
+    )
+
+    # 6) README.txt
+    _readme = (
+        "Dragon Whisperer Debug Bundle\n"
+        "=============================\n"
+        f"Erstellt: {_ts}\n"
+        f"Version:  {__version__}\n"
+        "\n"
+        "Inhalt:\n"
+        "  doctor.txt     -- vollstaendige --doctor-Ausgabe\n"
+        "  system.txt     -- Platform / Python / CUDA / CPU / RAM / GPU\n"
+        "  settings.json  -- AdvancedSettings, REDIGIERT\n"
+        "                    (allowed_dirs=/home/***, proxy_url creds=***)\n"
+        "  logs/          -- letzte 5 MB aus dragon_debug.log (falls vorhanden)\n"
+        "  manifest.json  -- Metadaten\n"
+        "\n"
+        "NICHT enthalten: Audio, Transkripte, Cookies, Browser-Profile.\n"
+        "\n"
+        "Teilen: Dieses ZIP kann einem Bug-Report angehaengt werden.\n"
+        "Der Hostname ist gehasht; sensitive Pfade sind durch '***'\n"
+        "ersetzt; URL-Credentials sind maskiert.\n"
+    )
+
+    # 7) ZIP schreiben
+    try:
+        _out.parent.mkdir(parents=True, exist_ok=True)
+        with _zipfile.ZipFile(
+            _out, "w", _zipfile.ZIP_DEFLATED,
+        ) as _zf:
+            _zf.writestr("README.txt", _readme)
+            _zf.writestr("manifest.json", _manifest_text)
+            _zf.writestr("doctor.txt", _doctor_text)
+            _zf.writestr("system.txt", _system_text)
+            _zf.writestr("settings.json", _settings_text)
+            for _name, _data in _logs_payload:
+                _zf.writestr(_name, _data)
+        _sz_mb = _out.stat().st_size / (1024 * 1024)
+        _p(f"\u2705 Bundle geschrieben: {_out} ({_sz_mb:.2f} MB)")
+        if not _logs_payload:
+            _p("   \u2139\ufe0f  Keine Log-Dateien gefunden "
+               "(dragon_debug.log fehlt). Bundle ist trotzdem nutzbar.")
+        return 0
+    except Exception as _e:
+        _p(f"\u274c Bundle schreiben fehlgeschlagen: {_e!r}")
+        return 1
+
+
 def _check_gpu_health() -> tuple[bool, str]:
     """Prüft die GPU‑Verfügbarkeit und den freien VRAM."""
     if not TORCH_AVAILABLE:
@@ -196077,6 +208794,8 @@ class StartupConfig:
     profile: str | None = None
     model: str | None = None
     language: str | None = None
+    # PATCH CLI-SOURCE-LANGUAGE (Marker 23a)
+    source_language: str | None = None
     benchmark: bool = False
     safe_mode: bool = False
     repair_config: bool = False
@@ -196324,6 +209043,23 @@ def _run_headless(args: argparse.Namespace, startup_config: StartupConfig) -> in
         transcription_engine=transcription_engine,
         translation_engine=translation_engine,
     )
+
+    # PATCH BIND-FORCED-LANGUAGE (Marker 23b)
+    # Wenn --source-language gesetzt wurde, binden wir die Quell-Sprache
+    # direkt an die TranscriptionEngine. forced_language umgeht die
+    # Auto-Erkennung und verhindert Whisper-Bias ("tatoo" statt "tata").
+    _forced_src = getattr(startup_config, "source_language", None)
+    if _forced_src:
+        try:
+            if transcription_engine is not None:
+                transcription_engine.forced_language = _forced_src
+                logger.info(
+                    "[CLI-SRC-LANG] forced_language='%s' an %s gebunden",
+                    _forced_src,
+                    type(transcription_engine).__name__,
+                )
+        except Exception as _e:
+            logger.warning("[CLI-SRC-LANG] Binden fehlgeschlagen: %s", _e)
     if args.quiet:
 
         def trans_cb(res: TranscriptionResult) -> None:
@@ -197705,6 +210441,29 @@ def parse_arguments() -> argparse.Namespace:
         help="Check GPU availability and VRAM, then exit",
     )
 
+    # PATCH 29: DOCTOR-DIAGNOSE
+    parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help=(
+            "Run full read-only diagnostic "
+            "(Settings, Dependencies, Hardware, Ollama), then exit"
+        ),
+    )
+
+    # PATCH 30: DEBUG-BUNDLE
+    parser.add_argument(
+        "--debug-bundle",
+        nargs="?",
+        const="auto",
+        default=None,
+        metavar="ZIP_PATH",
+        help=(
+            "Create a read-only diagnostic ZIP bundle "
+            "(doctor + system + redacted settings + logs) and exit"
+        ),
+    )
+
     parser.add_argument(
         "--safe-mode",
         action="store_true",
@@ -197772,6 +210531,34 @@ def parse_arguments() -> argparse.Namespace:
         "--no-translation",
         action="store_true",
         help="Disable translation (only transcribe)",
+    )
+
+    # PATCH P7-P2a-1: Language Compliance Test Flags
+    parser.add_argument(
+        "--lang-test",
+        action="store_true",
+        help="Run language compliance test and exit",
+    )
+    parser.add_argument(
+        "--langs",
+        default="ko",
+        help="Languages for --lang-test (comma-separated, e.g. ko,de,en)",
+    )
+    parser.add_argument(
+        "--models",
+        nargs="*",
+        default=None,
+        help="Specific models for --lang-test (default: all installed)",
+    )
+    parser.add_argument(
+        "--skip-unsuitable",
+        action="store_true",
+        help="Skip unsuitable-for-summary models in --lang-test",
+    )
+    parser.add_argument(
+        "--lang-test-save",
+        action="store_true",
+        help="Save --lang-test results to JSON cache",
     )
 
     args = parser.parse_args()
@@ -197876,6 +210663,20 @@ def main() -> int:
             pass
 
     _log_phase("entry")
+
+    # ── P11-P0a-C: Run-Start + atexit-Hook fuer Run-Ende ──────────────────
+    try:
+        _run_log_event(
+            "session.start",
+            debug_level=int(globals().get("DEBUG_LEVEL", 0) or 0),
+            ai_log_enabled=bool(globals().get("_AI_LOG_ENABLED", False)),
+            run_id=_RUN_ID,
+        )
+        atexit.register(_run_summary_print)
+        atexit.register(lambda: _run_log_event("session.end", **_run_summary()))
+    except Exception:
+        pass
+    # END P11-P0a-C
 
     _early_log_debug("urllib3 version: %s", urllib3.__version__)
 
@@ -197996,10 +210797,19 @@ def main() -> int:
     original_excepthook = sys.excepthook
 
     def custom_excepthook(t, v, tb):
+        # P11-P0d: Bundle + session.crashed vor Crash-Handler
+        try:
+            _p11_finalize_run(
+                cause="excepthook",
+                exc_info_tuple=(t, v, tb),
+            )
+        except Exception:
+            pass
         try:
             _global_crash_handler(t, v, tb, DEBUG_LEVEL)
         except Exception:
             original_excepthook(t, v, tb)
+    # END P11-P0d-B
 
     sys.excepthook = custom_excepthook
 
@@ -198012,6 +210822,13 @@ def main() -> int:
         profile=args.profile,
         model=args.model,
         language=args.language,
+        # PATCH CLI-SOURCE-LANGUAGE (Marker 23a-fix)
+        # Bestehender --source-language-Parameter liefert "" statt None,
+        # wenn nicht gesetzt. Wir normalisieren das hier zu None, damit
+        # die Engine es als "auto" interpretiert.
+        source_language=(
+            getattr(args, "source_language", None) or None
+        ),
         benchmark=args.benchmark,
         safe_mode=args.safe_mode,
         repair_config=args.repair_config,
@@ -198068,7 +210885,49 @@ def main() -> int:
         _log_phase("exit:test")
         return rc
 
-    configure_logging(DEBUG_LEVEL, DEBUG_COMPONENTS, QUIET_MODE)
+    # PATCH P7-P2a-1: Language Compliance Test
+    if args.lang_test:
+        rc = _run_language_compliance_test(
+            langs=args.langs,
+            models=args.models,
+            save=args.lang_test_save,
+            skip_unsuitable=args.skip_unsuitable,
+        )
+        _log_phase("exit:lang-test")
+        return rc
+
+    # PATCH 33a: DUMP-EFFECTIVE-CONFIG
+    if args.dump_config:
+        rc = _dump_effective_config()
+        _log_phase("exit:dump-config")
+        return rc
+
+    # PATCH 29: DOCTOR-DIAGNOSE
+    if args.doctor:
+        rc = _run_doctor(quiet=QUIET_MODE)
+        _log_phase("exit:doctor")
+        return rc
+
+    # PATCH 30: DEBUG-BUNDLE
+    if args.debug_bundle is not None:
+        _target = None if args.debug_bundle == "auto" else args.debug_bundle
+        # PATCH 30c: BUNDLE-LOGFILE-OVERRIDE
+        rc = _run_debug_bundle(
+            output_path=_target,
+            quiet=QUIET_MODE,
+            log_file_override=(args.log_file or None),
+        )
+        _log_phase("exit:debug-bundle")
+        return rc
+
+    # PATCH 32: LOG-FILE-ARG-SUPPORT
+    # --log-file aus den CLI-Args an configure_logging durchreichen.
+    configure_logging(
+        DEBUG_LEVEL,
+        DEBUG_COMPONENTS,
+        QUIET_MODE,
+        log_file=(getattr(args, "log_file", None) or None),
+    )
     _log_phase("configure-logging")
 
     def _thread_exc_hook(args_th: threading.ExceptHookArgs) -> None:
