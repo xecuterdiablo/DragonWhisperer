@@ -802,6 +802,9 @@ def _normalize_str(value: str) -> str:
 
 
 WHISPER_MODELS_BASE: set[str] = {
+    # ── Offizielle OpenAI-Whisper-Modelle ──
+    # large-v3 und large-v3-turbo sind weiterhin die neuesten offenen
+    # Gewichte (Stand November 2026). Ein Whisper V4 existiert nicht.
     "tiny.en",
     "tiny",
     "base.en",
@@ -816,19 +819,147 @@ WHISPER_MODELS_BASE: set[str] = {
     "large",
     "large-v3-turbo",
     "turbo",
+
+    # ── Distil-Whisper (nur Englisch) ──
+    # distil-large-v3.5 ist die neueste Version und wird von faster-whisper
+    # als „fastest English“ empfohlen (ca. 6,3× schneller als large-v3,
+    # WER ~7,08 %). distil-large-v3 bleibt für Rückwärtskompatibilität.
+    "distil-large-v3.5",
     "distil-large-v3",
     "distil-medium.en",
     "distil-small.en",
+
+    # ── Community-Fine-Tunes (HuggingFace, CT2/faster-whisper) ──
+    # Sprachen, in denen large-v3-turbo schwach ist. Werden nur bei
+    # explizitem --model geladen, nie als automatischer Fallback.
+    # Download-Größe: 1–3 GB pro Modell (erst beim ersten Laden).
+    "ivrit-ai/whisper-large-v3-turbo-ct2",          # Hebräisch
+    "kotoba-tech/kotoba-whisper-v1.0-faster",       # Japanisch
+    "Sunbird/faster-whisper-51-african-languages",  # 51 afrikanische Sprachen
+    "reality-interface/whisper-large-v3-turbo-german-faster-whisper",  # Deutsch
+    "Dragneel/whisper-medium-nepali-ct2",           # Nepali
+    "bayartsogt/whisper-large-v2-mn-13",            # Mongolisch
+    "Flurin17/whisper-large-v3-turbo-swiss-german",  # Schweizerdeutsch (2026)
+    "JoaoZaokk/whisper-large-v3-turbo-hr-parla",    # Kroatisch (2026)
+    "proxectonos/whisper-large-v3-turbo-gl-v1.0",   # Galicisch (2026)
+    "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8",  # Arabische Dialekte (2026)
 }
 
 MODEL_ALIASES: dict[str, str] = {
+    # ── Offizielle Modell-Aliase ──
     "large-v3-turbo": "large-v3-turbo",
     "turbo": "large-v3-turbo",
     "large": "large-v3",
-    "distil": "distil-large-v3",
+
+    # ── Distil-Whisper-Aliase ──
+    # „distil“ zeigt jetzt auf die neuere v3.5-Version.
+    "distil": "distil-large-v3.5",
+    "distil-v3.5": "distil-large-v3.5",
+
+    # ── Sprachspezifische Aliase für Fine-Tunes ──
+    # Nutzung: dw.py --model hebrew  /  --model japanese  /  …
+    "hebrew": "ivrit-ai/whisper-large-v3-turbo-ct2",
+    "japanese": "kotoba-tech/kotoba-whisper-v1.0-faster",
+    "african": "Sunbird/faster-whisper-51-african-languages",
+    "german": "reality-interface/whisper-large-v3-turbo-german-faster-whisper",
+    "nepali": "Dragneel/whisper-medium-nepali-ct2",
+    "mongolian": "bayartsogt/whisper-large-v2-mn-13",
+    "swiss-german": "Flurin17/whisper-large-v3-turbo-swiss-german",
+    "croatian": "JoaoZaokk/whisper-large-v3-turbo-hr-parla",
+    "galician": "proxectonos/whisper-large-v3-turbo-gl-v1.0",
+    "arabic": "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8",
 }
 
+
+# ▼ NEU — Lesbare Display-Namen für die GUI-Combobox
+MODEL_DISPLAY_NAMES: dict[str, str] = {
+    # ⭐ Empfohlen
+    "large-v3-turbo": "large-v3-turbo ⭐ Standard",
+    # 🎯 Höchste Genauigkeit
+    "large-v3": "large-v3 — genauer, langsamer",
+    "large-v2": "large-v2 — ältere Genauigkeit",
+    "large-v1": "large-v1 — veraltet",
+    # ⚖️ Ausgewogen
+    "medium": "medium — ausgewogen",
+    "small": "small — flott",
+    # ⚡ Kompakt
+    "base": "base — minimal",
+    "tiny": "tiny — nur für Tests",
+    # 🇬🇧 Nur Englisch
+    "distil-large-v3.5": "distil-large-v3.5 — 6× schneller",
+    "distil-large-v3": "distil-large-v3 — schnell",
+    "small.en": "small.en — Englisch, klein",
+    "base.en": "base.en — Englisch, minimal",
+    "tiny.en": "tiny.en — Englisch, nur Tests",
+    # 🌐 Spezial-Sprachen
+    "ivrit-ai/whisper-large-v3-turbo-ct2": "🇮🇱 Hebräisch",
+    "kotoba-tech/kotoba-whisper-v1.0-faster": "🇯🇵 Japanisch",
+    "reality-interface/whisper-large-v3-turbo-german-faster-whisper": "🇩🇪 Deutsch (3× genauer)",
+    "Flurin17/whisper-large-v3-turbo-swiss-german": "🇨🇭 Schweizerdeutsch",
+    "JoaoZaokk/whisper-large-v3-turbo-hr-parla": "🇭🇷 Kroatisch",
+    "proxectonos/whisper-large-v3-turbo-gl-v1.0": "🇪🇸 Galicisch",
+    "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8": "🇸🇦 Arabisch (Dialekte)",
+    "Sunbird/faster-whisper-51-african-languages": "🌍 Afrika (51 Sprachen)",
+    "Dragneel/whisper-medium-nepali-ct2": "🇳🇵 Nepali",
+    "bayartsogt/whisper-large-v2-mn-13": "🇲🇳 Mongolisch",
+}
+
+# ▼ NEU — Gruppierte Anzeige-Reihenfolge (Aliase wie "large", "turbo"
+# werden bewusst ausgeblendet — sie sind nur für CLI-Rückwärtskompatibilität)
+MODEL_GROUPS: list[tuple[str, list[str]]] = [
+    ("⭐ EMPFOHLEN — Standard, funktioniert immer", [
+        "large-v3-turbo",
+    ]),
+    ("🎯 HÖCHSTE GENAUIGKEIT — langsamer, präziser", [
+        "large-v3", "large-v2", "large-v1",
+    ]),
+    ("⚖️ AUSGEWOGEN — Kompromiss aus Genauigkeit und Tempo", [
+        "medium", "small",
+    ]),
+    ("⚡ KOMPAKT — wenig VRAM/CPU", [
+        "base", "tiny",
+    ]),
+    ("🇬🇧 NUR ENGLISCH — schnell und präzise", [
+        "distil-large-v3.5", "distil-large-v3",
+        "small.en", "base.en", "tiny.en",
+    ]),
+    ("🌐 SPEZIAL-SPRACHEN — Fine-Tunes", [
+        "ivrit-ai/whisper-large-v3-turbo-ct2",
+        "kotoba-tech/kotoba-whisper-v1.0-faster",
+        "reality-interface/whisper-large-v3-turbo-german-faster-whisper",
+        "Flurin17/whisper-large-v3-turbo-swiss-german",
+        "JoaoZaokk/whisper-large-v3-turbo-hr-parla",
+        "proxectonos/whisper-large-v3-turbo-gl-v1.0",
+        "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8",
+        "Sunbird/faster-whisper-51-african-languages",
+        "Dragneel/whisper-medium-nepali-ct2",
+        "bayartsogt/whisper-large-v2-mn-13",
+    ]),
+]
+
+
+def get_model_display_entries() -> tuple[list[str], dict[str, str]]:
+    """Liefert (combobox_values, display_to_id_map).
+
+    Group-Trenner werden als Werte eingefügt, aber im Reverse-Map auf ""
+    gemappt (dann als "kein Modell" erkannt). Aliase wie "large" werden
+    nicht angezeigt — nur in MODEL_ALIASES für CLI-Validierung.
+    """
+    values: list[str] = []
+    reverse: dict[str, str] = {}
+    for _group_title, _models in MODEL_GROUPS:
+        values.append(_group_title)
+        reverse[_group_title] = ""  # Sentinel: keine Auswahl
+        for _m in _models:
+            _display = MODEL_DISPLAY_NAMES.get(_m, _m)
+            values.append(_display)
+            reverse[_display] = _m
+    return values, reverse
+
 DEFAULT_FALLBACK_CHAIN: list[str] = [
+    # Bewusst rein größenbasiert. Fine-Tunes sind sprachspezifisch und
+    # 1–3 GB groß – sie gehören nicht in den automatischen Fallback.
+    # Der Nutzer wählt sie explizit per --model oder Alias.
     "large-v3-turbo",
     "large-v3",
     "medium",
@@ -1005,6 +1136,13 @@ def get_valid_model(
 
     if canonical in valid_models:
         return canonical
+
+    # Case-insensitiver Fallback — HF-Repos oft Original-Case,
+    # valid_models aber lowercase. Bei Treffer: Original-Case zurückgeben.
+    _canonical_lower = canonical.lower()
+    for _vm in valid_models:
+        if _vm.lower() == _canonical_lower:
+            return _vm
 
     logger.warning(
         f"⚠️ Unbekanntes Modell '{model_name}' (normalisiert: '{normalized}') – verwende Fallback",
@@ -6394,6 +6532,7 @@ class ConfigDefaults:
     """Zielgröße der Text‑Queue nach einer Bereinigung."""
 
     WHISPER_MODELS: ClassVar[list[str]] = [
+        # ── Offizielle OpenAI-Modelle ──
         "tiny",
         "tiny.en",
         "base",
@@ -6401,11 +6540,29 @@ class ConfigDefaults:
         "small",
         "small.en",
         "medium",
+        "medium.en",
+        "large",
+        "large-v1",
         "large-v2",
         "large-v3",
         "large-v3-turbo",
         "turbo",
+        # ── Distil-Whisper (nur Englisch) ──
+        "distil-large-v3.5",
         "distil-large-v3",
+        "distil-medium.en",
+        "distil-small.en",
+        # ── Community-Fine-Tunes (HuggingFace, CT2) ──
+        "ivrit-ai/whisper-large-v3-turbo-ct2",
+        "kotoba-tech/kotoba-whisper-v1.0-faster",
+        "Sunbird/faster-whisper-51-african-languages",
+        "reality-interface/whisper-large-v3-turbo-german-faster-whisper",
+        "Dragneel/whisper-medium-nepali-ct2",
+        "bayartsogt/whisper-large-v2-mn-13",
+        "Flurin17/whisper-large-v3-turbo-swiss-german",
+        "JoaoZaokk/whisper-large-v3-turbo-hr-parla",
+        "proxectonos/whisper-large-v3-turbo-gl-v1.0",
+        "dev-ahmedhany/whisper-large-v3-turbo-arabic-ft-ct2-int8",
     ]
     """Liste aller von Whisper unterstützten Modelle (für ComboBox und Validierung)."""
 
@@ -15448,7 +15605,8 @@ class OptimizedThreadPoolExecutor:
 
     def _shutdown_finalizer(self) -> None:
         """Finalizer für garantierte Ressourcenfreigabe."""
-        if not self._shutdown_done:
+        # [FIX-v49] getattr-Absicherung (3 Stellen: finalizer/atexit/__del__)
+        if not getattr(self, "_shutdown_done", True):
             try:
                 self.shutdown(wait=False, cancel_futures=True, force=True)
             except Exception as e:
@@ -15457,7 +15615,8 @@ class OptimizedThreadPoolExecutor:
 
     def _atexit_cleanup(self) -> None:
         """Atexit-Handler für globales Cleanup – mit Logger-Sicherheit."""
-        if not self._shutdown_done:
+        # [FIX-v49] getattr-Absicherung (3 Stellen: finalizer/atexit/__del__)
+        if not getattr(self, "_shutdown_done", True):
             try:
                 self.shutdown(wait=False, cancel_futures=True, force=True)
             except Exception as e:
@@ -15941,7 +16100,8 @@ class OptimizedThreadPoolExecutor:
         return False
 
     def __del__(self) -> None:
-        if not self._shutdown_done:
+        # [FIX-v48] getattr-Absicherung – _shutdown_done kann fehlen (z.B. wenn __init__ abbrach)
+        if not getattr(self, "_shutdown_done", True):
             try:
                 self.shutdown(wait=False, cancel_futures=True, force=True)
             except Exception as e:
@@ -36820,7 +36980,8 @@ class YtDlpHelper:
     )
     _warn = staticmethod(lambda msg: logger.warning(f"[TRANS-BUILDER] ⚠️ {msg}"))
     _audio_url_cache: ClassVar[dict[str, CacheEntry]] = {}
-    _audio_url_fail_cache: ClassVar[dict[str, CacheEntry]] = {}
+    # [FIX-v61] Writer schreiben Tupel, nicht CacheEntry. Annotation korrigiert.
+    _audio_url_fail_cache: ClassVar[dict[str, Any]] = {}
     _info_cache: ClassVar[dict[str, CacheEntry]] = {}
     _live_cache: ClassVar[dict[str, CacheEntry]] = {}
     _comment_cache: ClassVar[dict[str, CacheEntry]] = {}
@@ -36829,7 +36990,8 @@ class YtDlpHelper:
     _yt_dlp_version_cache: ClassVar[dict[str, CacheEntry]] = {}
 
     _audio_cache: ClassVar[dict[str, CacheEntry]] = {}
-    _fail_cache: ClassVar[dict[str, CacheEntry]] = {}
+    # [FIX-v61] dito (Tupel-Writer)
+    _fail_cache: ClassVar[dict[str, Any]] = {}
 
     _cache_stats: ClassVar[dict[str, Any]] = {
         "hits": 0,
@@ -37348,13 +37510,16 @@ class YtDlpHelper:
                     logger.debug(f"[FAIL-CACHE] ❌ Kein Eintrag für: {key[:60]}...")
                 return None
 
-            if not isinstance(entry, tuple) or len(entry) != 2:
+            # [FIX-v61] CacheEntry.value akzeptieren (Writer sind inkonsistent:
+            # manche schreiben Tupel, manche wrappen in CacheEntry).
+            _val = entry.value if hasattr(entry, "value") else entry
+            if not isinstance(_val, tuple) or len(_val) != 2:
                 if debug:
                     logger.warning(f"[FAIL-CACHE] ⚠️ Ungültiger Eintrag: {entry}")
                 cls._audio_url_fail_cache.pop(key, None)
                 return None
 
-            fail_type, expire_time = entry
+            fail_type, expire_time = _val
             now = time.time()
             remaining = expire_time - now
             if remaining <= 0:
@@ -38792,6 +38957,10 @@ class YtDlpHelper:
         logger = logging.getLogger("dragon")
         debug = DEBUG_LEVEL >= 2
         extraction_id = f"{int(time.time() * 1000)}"
+        if debug:
+            logger.debug(
+                f"[CACHE-{extraction_id}] _get_cached_audio_url: cache_key={cache_key[:16]!r}"
+            )
 
         if not hasattr(cls, "_audio_url_cache"):
             cls._audio_url_cache = {}
@@ -41219,6 +41388,63 @@ class StreamManager:
             )
         return result
 
+    def _try_tiktok_live_api_v63(
+        self,
+        url: str,
+        timeout: float = 15.0,
+    ) -> str | None:
+        """[FIX-v63] TikTok-Live API-Fallback (StreamManager-Version).
+
+        Liefert die direkte Audio-Stream-URL (FLV mit only_audio=1).
+        Bevorzugt 'ao' (audio-only, kontinuierlich) vor 'hd' (Video-HLS,
+        rotiert nach ~17s und fuehrt zu EOF).
+        """
+        import requests as _req
+        import json as _json
+
+        try:
+            _uid = url.rstrip("/").split("/")[-1].split("?")[0].lstrip("@")
+            if not _uid or _uid == "live":
+                return None
+            _api = (
+                "https://www.tiktok.com/api-live/user/room"
+                f"?aid=1988&sourceType=54&uniqueId={_uid}"
+            )
+            _resp = _req.get(
+                _api,
+                headers={
+                    "User-Agent": (
+                        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    ),
+                },
+                timeout=timeout,
+            )
+            _data = _resp.json()
+            _room = _data.get("data", {}).get("liveRoom", {})
+            if _room.get("status") != 2:
+                return None
+
+            _sd = _room.get("streamData", {}).get("pull_data", {}).get("stream_data", "")
+            if not _sd:
+                return None
+
+            _parsed = _json.loads(_sd)
+            _data_block = _parsed.get("data", {})
+
+            # Bevorzuge ao (audio-only, kontinuierlich) vor hd (Video-HLS)
+            for _quality in ("ao", "hd"):
+                _q = _data_block.get(_quality, {}).get("main", {})
+                if not _q:
+                    continue
+                # FLV bevorzugen (kontinuierlich), dann CMAF, dann HLS
+                _url = _q.get("flv") or _q.get("cmaf") or _q.get("hls")
+                if _url:
+                    return _url
+            return None
+        except Exception:
+            return None
+
     def extract_audio_url(
         self,
         url: str,
@@ -41278,6 +41504,25 @@ class StreamManager:
                     f"❌ [EXTRACT-{extraction_id}] URL nach Bereinigung leer",
                 )
             return None
+
+        # [FIX-v63] TikTok-Live API-Pre-Check (VOR Cache, damit alte HLS-URL
+        # nicht die API-URL verdeckt). Liefert ao.flv (kontinuierlich) statt
+        # _hd/index.m3u8 (Video-HLS mit Segment-Rotation die zu 17s-EOF fuehrt).
+        if "tiktok.com" in url.lower() and "/live" in url.lower():
+            _tt_url = self._try_tiktok_live_api_v63(url, timeout or 15.0)
+            if _tt_url:
+                if DEBUG_LEVEL >= 1:
+                    log_debug(
+                        "extract",
+                        f"✅ [EXTRACT-{extraction_id}] TikTok-Live API: {_tt_url[:90]}...",
+                    )
+                self._update_stats(success=True)
+                return _tt_url
+            if DEBUG_LEVEL >= 1:
+                log_debug(
+                    "extract",
+                    f"⚠️ [EXTRACT-{extraction_id}] TikTok-Live API failed – falle durch auf yt-dlp",
+                )
 
         try:
             sanitized = PlatformUtils.sanitize_url(url)
@@ -45328,7 +45573,7 @@ class FFmpegManager:
 
             self.read_thread = None
             self.read_stop = None
-            self.read_buffer = b""
+            self.read_buffer = bytearray()  # [FIX-v14] war b""
             self.current_read_future = None
             self.adaptive_timeout = None
             self.watermark_level = 0.0
@@ -45815,7 +46060,7 @@ class FFmpegManager:
 
             self.read_thread = None
             self.read_stop = None
-            self.read_buffer = b""
+            self.read_buffer = bytearray()  # [FIX-v14] war b""
             self.stderr_thread = None
             self.stop_stderr = _threading.Event()
             self.yt_stderr_thread = None
@@ -46041,6 +46286,124 @@ class FFmpegManager:
 
         return use_cookies, browser, proxy_url, cookie_file
 
+    # ══════════════════════════════════════════════════════════════════
+    # [FIX-v56] AUTO-UPDATE yt-dlp
+    # ══════════════════════════════════════════════════════════════════
+
+    _YTDLP_CHECK_INTERVAL_DAYS = 7
+    _YTDLP_LAST_CHECK_KEY = "ytdlp_last_check_ts"
+
+    def _should_auto_update_ytdlp(self) -> bool:
+        """[FIX-v56] Prüft ob yt-dlp aktualisiert werden sollte (Alter > 7 Tage)."""
+        import time as _t56
+        import json as _json56
+        from pathlib import Path as _P56
+        try:
+            _state_file = _P56.home() / ".config" / "dragonwhisperer" / "ytdlp_state.json"
+            if _state_file.exists():
+                _data = _json56.loads(_state_file.read_text(encoding="utf-8"))
+                _last_ts = _data.get(self._YTDLP_LAST_CHECK_KEY, 0)
+                _age_days = (_t56.time() - _last_ts) / 86400.0
+                if _age_days < self._YTDLP_CHECK_INTERVAL_DAYS:
+                    return False
+            return True
+        except Exception:
+            return True
+
+    def _mark_ytdlp_checked(self) -> None:
+        """[FIX-v56] Setzt den 'letzter Check'-Timestamp."""
+        import time as _t56
+        import json as _json56
+        from pathlib import Path as _P56
+        try:
+            _state_file = _P56.home() / ".config" / "dragonwhisperer" / "ytdlp_state.json"
+            _state_file.parent.mkdir(parents=True, exist_ok=True)
+            _data = {}
+            if _state_file.exists():
+                _data = _json56.loads(_state_file.read_text(encoding="utf-8"))
+            _data[self._YTDLP_LAST_CHECK_KEY] = _t56.time()
+            _state_file.write_text(_json56.dumps(_data, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    def _ensure_ytdlp_fresh(self, timeout: float = 90.0) -> bool:
+        """[FIX-v56] Stellt sicher, dass yt-dlp aktuell ist (synchron)."""
+        import logging
+        import subprocess
+        _logger = logging.getLogger("dragon")
+        if not self._should_auto_update_ytdlp():
+            return True
+        _logger.error(
+            "[AUTO-UPDATE] 🔧 yt-dlp-Update fällig (Alter > %d Tage) – "
+            "starte Update (max %.0fs)...",
+            self._YTDLP_CHECK_INTERVAL_DAYS, timeout,
+        )
+        try:
+            _result = subprocess.run(
+                ["yt-dlp", "-U"], capture_output=True, text=True,
+                timeout=timeout, check=False,
+            )
+            if _result.returncode == 0:
+                _logger.error("[AUTO-UPDATE] ✅ yt-dlp-Update erfolgreich")
+                self._mark_ytdlp_checked()
+                return True
+            _logger.warning("[AUTO-UPDATE] ⚠️ yt-dlp-Update fehlgeschlagen")
+            self._mark_ytdlp_checked()
+            return True
+        except subprocess.TimeoutExpired:
+            _logger.warning("[AUTO-UPDATE] ⏰ yt-dlp-Update Timeout (%.0fs)", timeout)
+            return True
+        except Exception as _e:
+            _logger.warning("[AUTO-UPDATE] ⚠️ Update-Fehler: %s", _e)
+            return True
+
+    # ══════════════════════════════════════════════════════════════════
+    # [FIX-v57] CLIENT-FALLBACK-CHAIN
+    # ══════════════════════════════════════════════════════════════════
+
+    def _get_client_fallback_chain(self, video_url: str, platform: str) -> list[dict]:
+        """[FIX-v57] Client-Fallback-Strategien pro Plattform."""
+        _vl = (video_url or "").lower()
+        _chain = []
+        if "youtube.com" in _vl or "youtu.be" in _vl or "googlevideo.com" in _vl:
+            for _client in ("tv_simply", "tv", "ios", "mweb", "android",
+                            "web_creator", "web_safari", "tv_embedded",
+                            "web_embedded", "ios_music"):
+                _chain.append({
+                    "extractor_args": ["--extractor-args", f"youtube:player_client={_client}"],
+                    "impersonate": None,
+                    "label": f"youtube:player_client={_client}",
+                })
+            _chain.append({
+                "extractor_args": ["--extractor-args", "youtube:player_client=tv"],
+                "impersonate": "chrome",
+                "label": "youtube:tv + impersonate chrome",
+            })
+            _chain.append({
+                "extractor_args": ["--extractor-args", "youtube:player_client=ios"],
+                "impersonate": "safari",
+                "label": "youtube:ios + impersonate safari",
+            })
+        elif "twitch.tv" in _vl or "ttvnw.net" in _vl:
+            for _imp in ("chrome", "firefox", "safari", "edge", None):
+                _chain.append({
+                    "extractor_args": [], "impersonate": _imp,
+                    "label": f"twitch:impersonate={_imp or 'none'}",
+                })
+        elif "tiktok.com" in _vl or "tiktokcdn" in _vl:
+            for _imp in ("chrome", "safari", "firefox"):
+                _chain.append({
+                    "extractor_args": [], "impersonate": _imp,
+                    "label": f"tiktok:impersonate={_imp}",
+                })
+        else:
+            for _imp in ("chrome", "firefox", None):
+                _chain.append({
+                    "extractor_args": [], "impersonate": _imp,
+                    "label": f"generic:impersonate={_imp or 'none'}",
+                })
+        return _chain
+
     def _start_stream_pipe_mode(
         self,
         video_url: str,
@@ -46053,7 +46416,7 @@ class FFmpegManager:
         cookies_browser: str | None = None,
         cookies_file: str | None = None,
         cookies_string: str | None = None,
-        queue_maxsize: int = 100,
+        queue_maxsize: int = 2000,  # [FIX-v30] war 100 – Queue nicht mehr voll
         yt_timeout: int | None = None,
         ffmpeg_timeout: int | None = None,
         extra_yt_args: list[str] | None = None,
@@ -46127,7 +46490,7 @@ class FFmpegManager:
         cookies_browser: str | None = None,
         cookies_file: str | None = None,
         cookies_string: str | None = None,
-        queue_maxsize: int = 100,
+        queue_maxsize: int = 2000,  # [FIX-v30] war 100 – Queue nicht mehr voll
         yt_timeout: int | None = None,
         ffmpeg_timeout: int | None = None,
         extra_yt_args: list[str] | None = None,
@@ -46142,6 +46505,45 @@ class FFmpegManager:
         """Eigentliche Implementierung des Pipe-Modus (yt-dlp | ffmpeg).
         # VRAM-Idle-Unload canceln vor Stream-Start (Race-Schutz)
         """
+        # [FIX-v58] import logging an den Anfang (behebt UnboundLocalError)
+        import logging
+        # [FIX-v56] Auto-Update yt-dlp VOR dem ersten yt-dlp-Aufruf
+        # [FIX-v58] logging-Scope-Bug behoben – verwende vorhandenen logger
+        logger = logging.getLogger("dragon")
+        try:
+            if hasattr(self, "_ensure_ytdlp_fresh"):
+                _fresh_ok = self._ensure_ytdlp_fresh(timeout=90.0)
+                if not _fresh_ok:
+                    _logger_56.warning(
+                        "[PIPE][FIX-v56] yt-dlp-Update nicht erfolgreich"
+                    )
+        except Exception as _au_e:
+            _logger_56.debug("[PIPE][FIX-v56] Auto-Update-Check: %s", _au_e)
+
+        # [FIX-v17] original_url für HLS-URLs
+        # HLS-URLs (ttvnw.net, googlevideo.com) sind zeitlich signiert.
+        # yt-dlp braucht die Original-Seiten-URL für HLS-Refresh.
+        _orig_url_v17 = kwargs.get("original_url")
+        if (
+            _orig_url_v17
+            and isinstance(_orig_url_v17, str)
+            and video_url
+            and isinstance(video_url, str)
+        ):
+            _vl_v17 = video_url.lower()
+            if (
+                "ttvnw.net" in _vl_v17
+                or ".m3u8" in _vl_v17
+                or "googlevideo.com" in _vl_v17
+            ):
+                import logging as _log_v17
+                _log_v17.getLogger("dragon").error(
+                    "[PIPE] 🔗 original_url aktiviert: %s → %s",
+                    video_url[:80],
+                    _orig_url_v17[:80],
+                )
+                video_url = _orig_url_v17
+        # [FIX-v17] ENDE
         import contextlib
         import errno
         import logging
@@ -46154,9 +46556,11 @@ class FFmpegManager:
         import time
         from urllib.parse import urlparse
 
-        _READ_BLOCK_SIZE = 131_072
+        # [FIX-v30] Kleinere Chunks (64 KB) für schnellere Reaktion
+        #   (vorher: 128 KB Read-Block, 320 KB Chunk → 10s Verzögerung bei 32 KB/s)
+        _READ_BLOCK_SIZE = 65_536
         _POLL_INTERVAL_S = 0.1
-        _DEFAULT_CHUNK_BYTES = 320_000
+        _DEFAULT_CHUNK_BYTES = 65_536
         _MIN_FLUSH_BYTES = 3_200
         _MAX_BUFFER_BYTES = 4 * 1024 * 1024
         _QUEUE_PUT_TIMEOUT_S = 1.0
@@ -46324,12 +46728,49 @@ class FFmpegManager:
                         pass
 
                     _ls = stripped.lstrip()
+                    # [FIX-v27] ffmpeg-spezifische Fehler erkennen
+                    _ffmpeg_error_patterns = (
+                        "Error opening input",
+                        "Error reading from pipe",
+                        "Invalid data found",
+                        "Could not find codec",
+                        "Task finished with error",
+                        "Error muxing a packet",
+                        "Error submitting a packet",
+                        "Broken pipe",
+                        "Conversion failed",
+                        "pipe:0: Invalid data",
+                        "No such file or directory",
+                        "Unknown encoder",
+                        "Decoder not found",
+                        "Option not found",
+                        "Error while decoding",
+                        "header missing",
+                        "moov atom not found",
+                        "non-existing PPS",
+                        "Timestamps are unset",
+                        "Could not write header",
+                        "Packet mismatch",
+                    )
+                    _is_ffmpeg_error = (
+                        label == "ffmpeg"
+                        and any(pat in stripped for pat in _ffmpeg_error_patterns)
+                    )
                     _is_error = (
                         _ls.startswith("ERROR:")
                         or _ls.startswith("Traceback (most recent call last)")
                         or bool(_RE_PYERR.match(_ls))
+                        or _is_ffmpeg_error
                     )
                     _is_warning = _ls.startswith("WARNING:") and not _is_error
+                    # [FIX-v27] ffmpeg-Ausgaben IMMER auf WARNING-Level zeigen
+                    #   (nicht nur Fehler – bei Diagnose wollen wir alles sehen)
+                    _ffmpeg_all = (
+                        label == "ffmpeg"
+                        and not _is_error
+                        and not _is_warning
+                        and debug_level <= 0
+                    )
 
                     if _is_error and _was_user_stop(30.0):
                         for _pat in (
@@ -46381,9 +46822,27 @@ class FFmpegManager:
 
                     if _log_everything:
                         logger.debug("[%s stderr] %s", label, stripped)
+                    # [FIX-v27] ffmpeg-Ausgaben sichtbar machen
+                    if _ffmpeg_all:
+                        logger.warning("[%s stderr] %s", label, stripped)
+                    # [FIX-v16] yt-dlp stderr IMMER zeigen (Diagnose)
+                    if label == "yt-dlp" and debug_level <= 0:
+                        logger.info("[%s stderr] %s", label, stripped)
             except Exception:
                 pass
             finally:
+                # [FIX-v26] yt-dlp stderr FINAL-Log (alle Zeilen)
+                try:
+                    if label == "yt-dlp":
+                        _buf26 = getattr(proc, "_drained_stderr_lines", None)
+                        if _buf26:
+                            logger.error(
+                                "[%s stderr FINAL] %d Zeilen:\n%s",
+                                label, len(_buf26),
+                                "\n".join(str(x) for x in _buf26[-30:]),
+                            )
+                except Exception:
+                    pass
                 with contextlib.suppress(Exception):
                     proc.stderr.close()
 
@@ -47148,17 +47607,83 @@ class FFmpegManager:
             if extra_yt_args:
                 cmd.extend(extra_yt_args)
             if is_live and not getattr(self, "_is_vod_playback", False):
-                cmd.extend(["--wait-for-video", "10"])
-                if not _is_youtube:
-                    cmd.append("--hls-use-mpegts")
-                    cmd.append("--hls-prefer-native")
+                # [FIX-v26] --wait-for-video plattformabhängig
+                _wait_sec = 15
+                _vl_wait = video_url.lower() if video_url else ""
+                if any(_p in _vl_wait for _p in ("twitch.tv", "ttvnw.net")):
+                    _wait_sec = 20
+                elif any(_p in _vl_wait for _p in ("tiktok.com", "tiktokcdn")):
+                    _wait_sec = 10
+                cmd.extend(["--wait-for-video", str(_wait_sec)])
+                # [FIX-v26] --hls-use-mpegts und --hls-prefer-native ENTFERNT
+                #   Diese Flags verursachten bei Twitch Datenstopp nach ~11s.
+                # [FIX-v34] FIX-v26-Log: ERROR → DEBUG
+                logger.debug(
+                    "[PIPE][FIX-v26] yt-dlp wait_for_video=%ds, hls_flags=aus "
+                    "(url=%s)",
+                    _wait_sec, _vl_wait[:80],
+                )
             if user_agent:
                 cmd.extend(["--user-agent", user_agent])
             if add_headers:
                 for k, v in add_headers.items():
                     cmd.extend(["--add-header", f"{k}: {v}"])
             cmd.extend(_cookie_args)
-            cmd.append(video_url)
+            # [FIX-v15] original_url bevorzugen (Twitch-HLS-URLs
+            #   sind signiert und laufen nach ~12s ab. yt-dlp braucht
+            #   die Seiten-URL, um HLS-Refresh zu machen.)
+            _ytdlp_url = video_url
+            try:
+                _orig = kwargs.get("original_url")
+                if _orig and isinstance(_orig, str):
+                    _ytdlp_url = _orig
+                    if debug_level >= 3:
+                        logger.debug(
+                            "[PIPE][%s] 🔗 yt-dlp bekommt original_url: %s",
+                            call_id,
+                            _orig[:80],
+                        )
+            except Exception:
+                pass
+            # [FIX-v26] Plattform-Diagnose (ERROR-Level)
+            try:
+                _vl_diag = _ytdlp_url.lower()
+                _diag_plat = "unknown"
+                _plat_map = (
+                    ("youtube", ("youtube.com", "youtu.be", "googlevideo.com")),
+                    ("twitch", ("twitch.tv", "ttvnw.net")),
+                    ("tiktok", ("tiktok.com", "tiktokcdn", "tiktokv.com")),
+                    ("kick", ("kick.com", "kick.tv")),
+                    ("rumble", ("rumble.com",)),
+                    ("facebook", ("facebook.com", "fb.watch")),
+                    ("twitter", ("twitter.com", "x.com", "video.twimg.com")),
+                    ("instagram", ("instagram.com", "cdninstagram.com")),
+                    ("vimeo", ("vimeo.com", "vimeocdn.com")),
+                    ("dailymotion", ("dailymotion.com", "dmcdn.net")),
+                    ("trovo", ("trovo.live",)),
+                    ("dlive", ("dlive.tv",)),
+                    ("odysee", ("odysee.com",)),
+                )
+                for _plat_name, _plat_patterns in _plat_map:
+                    if any(_pat in _vl_diag for _pat in _plat_patterns):
+                        _diag_plat = _plat_name
+                        break
+                # [FIX-v34] FIX-v26-Plattform-Log: ERROR → DEBUG
+                logger.debug(
+                    "[PIPE][FIX-v26] yt-dlp Plattform=%s | url=%s",
+                    _diag_plat, _ytdlp_url[:120],
+                )
+            except Exception:
+                pass
+            # [FIX-v57] Client-Fallback: wenn aktiv, args + impersonate anhängen
+            _fb_args = getattr(self, "_client_fallback_args", None)
+            _fb_imp = getattr(self, "_client_fallback_impersonate", None)
+            if _fb_args:
+                cmd.extend(_fb_args)
+            if _fb_imp:
+                cmd.extend(["--impersonate", _fb_imp])
+
+            cmd.append(_ytdlp_url)
             return cmd
 
         if video_url and video_url.startswith("file://"):
@@ -47232,7 +47757,9 @@ class FFmpegManager:
                     start_new_session=True,
                 )
                 _mark_phase(f"t_yt_spawn_attempt_{_attempt_idx}")
-                logger.info(
+                # [FIX-v29] INFO→WARNING bei debug_level<3
+                _log_fn = logger.warning if debug_level < 3 else logger.info
+                _log_fn(
                     "[PIPE][%s] ✅ yt-dlp gestartet (Versuch %d/%d, "
                     "Format=%r, PID=%d, nach %.0fms)",
                     call_id,
@@ -47538,7 +48065,9 @@ class FFmpegManager:
                 start_new_session=True,
             )
             _mark_phase("t_ff_spawn")
-            logger.info(
+            # [FIX-v29] INFO→WARNING bei debug_level<3
+            _log_fn_ff = logger.warning if debug_level < 3 else logger.info
+            _log_fn_ff(
                 "[PIPE][%s] ✅ ffmpeg gestartet (PID: %d, nach %.0fms)",
                 call_id,
                 ff_proc.pid,
@@ -47589,6 +48118,32 @@ class FFmpegManager:
 
             reader_stats["start_time"] = time.monotonic()
             _mark_phase("t_reader_start")
+
+            # [FIX-v27] ff_proc exit-code-Diagnose (nach Reader-Ende)
+            def _log_ffmpeg_exit(_ff_proc=ff_proc, _cid=call_id):
+                try:
+                    if _ff_proc.poll() is not None:
+                        logger.error(
+                            "[PIPE][%s][FIX-v27] ff_proc exit=%s "
+                            "(war nicht 0 → siehe stderr-Ausgaben oben)",
+                            _cid, _ff_proc.poll(),
+                        )
+                except Exception:
+                    pass
+            # Aufräum-Thread: loggt exit-code nach 2s
+            try:
+                import threading as _thr27
+                _thr27.Timer(2.0, _log_ffmpeg_exit).start()
+            except Exception:
+                pass
+
+            # [FIX-v30b] Diagnose-Zähler initialisieren (fehlte in v30)
+            _v30_read_calls = 0
+            self._v33_fallback_logged = False  # [FIX-v33] Reset pro Stream
+            _v30_bytes_total = 0
+            _v30_last_log = time.monotonic()
+            _v30_consecutive_zero = 0
+            _v30_read_errors = 0
 
             target_chunk_size = _DEFAULT_CHUNK_BYTES
             overlap_bytes = 0
@@ -47684,6 +48239,38 @@ class FFmpegManager:
                         break
 
                     read_iterations += 1
+                    # [FIX-v30] select() mit Timeout vor read() – erkennt
+                    #   Blockade und loggt Diagnose (statt stumm zu warten)
+                    try:
+                        import select as _sel_v30
+                        _ready_v30, _, _ = _sel_v30.select(
+                            [ff_proc.stdout], [], [], 2.0
+                        )
+                        if not _ready_v30:
+                            _v30_consecutive_zero += 1
+                            if _v30_consecutive_zero == 5:
+                                # Nach 10 Sekunden ohne Daten
+                                logger.error(
+                                    "[PIPE][%s][FIX-v30] ⚠️ 5× select-Timeout "
+                                    "(10s ohne Daten von ff_proc.stdout) | "
+                                    "read_calls=%d, bytes=%d, "
+                                    "ff_proc.poll=%s, yt_proc.poll=%s",
+                                    call_id, _v30_read_calls, _v30_bytes_total,
+                                    ff_proc.poll() if ff_proc else "?",
+                                    yt_proc.poll() if yt_proc else "?",
+                                )
+                            if ff_proc.poll() is not None:
+                                logger.error(
+                                    "[PIPE][%s][FIX-v30] ❌ ff_proc ist "
+                                    "gestorben (exit=%s) – Reader bricht ab",
+                                    call_id, ff_proc.poll(),
+                                )
+                                break
+                            continue
+                        _v30_consecutive_zero = 0
+                    except Exception as _sel_e:
+                        # select nicht verfügbar – weiter mit read() direkt
+                        pass
                     try:
                         data = ff_proc.stdout.read(_READ_BLOCK_SIZE)
                     except InterruptedError:
@@ -47709,8 +48296,82 @@ class FFmpegManager:
                         break
 
                     if not data:
+                        logger.error(
+                            "[PIPE][%s][FIX-v30] ⚠️ read() lieferte EOF "
+                            "(0 Bytes) | read_calls=%d, bytes_total=%d | "
+                            "ff_proc.poll=%s, yt_proc.poll=%s",
+                            call_id, _v30_read_calls, _v30_bytes_total,
+                            ff_proc.poll() if ff_proc else "?",
+                            yt_proc.poll() if yt_proc else "?",
+                        )
                         _flush_remaining_buffer()
                         break
+
+                    # [FIX-v30] Diagnose-Zähler erhöhen
+                    _v30_read_calls += 1
+                    _v30_bytes_total += len(data)
+
+                    # [FIX-v32] Aktivitäts-Zeitstempel auf FFmpegManager
+                    #   Der Health-Check (AudioProcessor) und der
+                    #   Inline-Reader (FFmpegManager) sind in verschie-
+                    #   denen Klassen. Aber beide haben Zugriff auf
+                    #   denselben FFmpegManager (state.ffmpeg).
+                    #   Wir setzen hier einen Zeitstempel, den der
+                    #   Health-Check auslesen kann.
+                    try:
+                        self._inline_reader_last_data = time.time()
+                        self._inline_reader_chunks = _v30_read_calls
+                        self._inline_reader_bytes = _v30_bytes_total
+                    except Exception:
+                        pass
+
+                    # [FIX-v31] pinfo.last_activity aktualisieren
+                    try:
+                        _v31_pid = ff_proc.pid if ff_proc is not None else None
+                        _v31_pinfo = (
+                            getattr(self, "_processes", {}).get(_v31_pid)
+                            if _v31_pid is not None
+                            else None
+                        )
+                        # [FIX-v33] Fallback-Lookup (Key-Mismatch: _processes
+                        #   ist unter 'stream_...' gespeichert, nicht unter PID)
+                        if _v31_pinfo is None:
+                            _v33_procs = getattr(self, "_processes", {})
+                            if _v33_procs:
+                                _v31_pinfo = next(iter(_v33_procs.values()))
+                                if not getattr(self, "_v33_fallback_logged", False):
+                                    self._v33_fallback_logged = True
+                                    # [FIX-v34] FIX-v33-Log: ERROR → INFO
+                                    logger.info(
+                                        "[PIPE][%s][FIX-v33] pinfo über Fallback-Key "
+                                        "gefunden (PID=%s nicht gefunden, Keys=%s)",
+                                        call_id, _v31_pid,
+                                        list(_v33_procs.keys())[:3],
+                                    )
+                        if _v31_pinfo is not None:
+                            _v31_pinfo.last_activity = time.time()
+                            _v31_chunks = getattr(_v31_pinfo, "chunks_processed", 0)
+                            _v31_bytes = getattr(_v31_pinfo, "bytes_read", 0)
+                            _v31_pinfo.chunks_processed = _v31_chunks + 1
+                            _v31_pinfo.bytes_read = _v31_bytes + len(data)
+                    except Exception:
+                        pass
+
+                    # Alle 5 Sekunden Diagnose loggen (auch ohne Chunk-Flush)
+                    _now_v30 = time.monotonic()
+                    if _now_v30 - _v30_last_log >= 5.0:
+                        # [FIX-v34] Reader-Diagnose: ERROR → DEBUG
+                        logger.debug(
+                            "[PIPE][%s][FIX-v30] 📊 Reader-Diagnose: "
+                            "read_calls=%d, bytes_total=%d (%.1f KB/s), "
+                            "buffer=%d, queue=%d, chunks=%d",
+                            call_id, _v30_read_calls, _v30_bytes_total,
+                            _v30_bytes_total / max(1.0, _now_v30 - reader_stats["start_time"]) / 1024.0,
+                            len(buffer),
+                            output_queue.qsize() if hasattr(output_queue, "qsize") else "?",
+                            reader_stats["flushed_chunks"],
+                        )
+                        _v30_last_log = _now_v30
 
                     if len(buffer) + len(data) > max_buffer_bytes:
                         logger.warning(
@@ -50236,7 +50897,7 @@ class FFmpegManager:
             url = getattr(pinfo, "url", "") or ""
             is_live = bool(getattr(pinfo, "is_live", False))
             buffer = getattr(pinfo, "read_buffer", b"") or b""
-            pinfo.read_buffer = b""
+            pinfo.read_buffer = bytearray()  # [FIX-v14] war b""
 
         _timeout_source: str
         if timeout_override is not None:
@@ -50462,13 +51123,35 @@ class FFmpegManager:
                 )
                 break
 
+            # [FIX-v34] object()-Payloads = Sentinel / Processing-Token
+            if type(data) is object:
+                _v34_sentinel = getattr(self, "_DISPATCHER_STOP_SENTINEL", None)
+                _v34_token = getattr(self, "_processing_token", None)
+                if _v34_sentinel is not None and data is _v34_sentinel:
+                    logger.debug(
+                        "[READ_DATA] Stop-Sentinel erkannt für %s – Loop-Ende",
+                        process_id,
+                    )
+                    break
+                if _v34_token is not None and data is _v34_token:
+                    logger.debug(
+                        "[READ_DATA] Processing-Token erkannt für %s – Loop-Ende",
+                        process_id,
+                    )
+                    break
+                # Unbekanntes object() – DEBUG statt WARNING
+                logger.debug(
+                    "[READ_DATA] object()-Payload unbekannt für %s – überspringe",
+                    process_id,
+                )
+                continue
+
             if not isinstance(data, (bytes, bytearray)):
-                logger.warning(
-                    "[READ_DATA] ⚠️ Unerwarteter Payload-Typ %s für %s – "
-                    "überspringe (repr=%r)",
+                logger.debug(
+                    "[READ_DATA] Unerwarteter Payload-Typ %s für %s – "
+                    "überspringe",
                     type(data).__name__,
                     process_id,
-                    data if not hasattr(data, "__len__") else "…",
                 )
                 continue
 
@@ -52773,6 +53456,11 @@ class FFmpegManager:
         import queue as queue_module
 
         logger = logging.getLogger("dragon")
+        # [FIX-v33] DIAG-3c: ERROR → DEBUG
+        logger.debug(
+            f"[DIAG-3c] _start_pipe_mode (Klasse A) AUFGERUFEN: "
+            f"url={url[:80]!r}, is_live={is_live}"
+        )
         debug_level = getattr(self, "debug_level", 0)
 
         logger.debug(
@@ -52940,6 +53628,24 @@ class FFmpegManager:
                     "COOKIES",
                     f"🍪 cookies_browser für Versuch: {cookies_browser}",
                 )
+
+            # [FIX-v18] original_url aus AudioProcessor holen
+            #   kwargs enthält original_url nicht, wenn der
+            #   Aufruf-Stack es nicht durchreicht. Der AP hat es
+            #   in self._original_url (gesetzt in start_processing).
+            try:
+                _ap_v18 = audio_processor or getattr(self, "audio_processor", None)
+                if _ap_v18 is not None and "original_url" not in kwargs:
+                    _orig_v18 = getattr(_ap_v18, "_original_url", None)
+                    if _orig_v18 and isinstance(_orig_v18, str):
+                        kwargs["original_url"] = _orig_v18
+                        # [FIX-v34] FIX-v18-Log: ERROR → DEBUG
+                        logger.debug(
+                            "[PIPE][FIX-v18] original_url aus AP: %s",
+                            _orig_v18[:80],
+                        )
+            except Exception as _e18:
+                logger.error("[PIPE][FIX-v18] Fehler: %s", _e18)
 
             result = self._start_stream_pipe_mode(
                 video_url=url,
@@ -55208,6 +55914,71 @@ class FFmpegManager:
             return True, "ok"
         return False, "Invalid URL scheme"
 
+    def _try_tiktok_live_api(
+        self,
+        video_url: str,
+        timeout: float = 15.0,
+    ) -> tuple[str | None, str]:
+        """[FIX-v62] TikTok-Live API-Fallback.
+
+        yt-dlp tiktok:live Extraktor liefert 400/Captcha ("not live")
+        obwohl der Stream live ist. Der api-live/user/room Endpunkt
+        funktioniert zuverlässig mit User-Agent Header und liefert
+        die direkte Stream-URL (FLV mit only_audio=1 oder CMAF/MPD).
+        """
+        import requests as _req
+        import json as _json
+
+        try:
+            _uid = video_url.rstrip("/").split("/")[-1].split("?")[0].lstrip("@")
+            _api = (
+                "https://www.tiktok.com/api-live/user/room"
+                f"?aid=1988&sourceType=54&uniqueId={_uid}"
+            )
+            _resp = _req.get(
+                _api,
+                headers={
+                    "User-Agent": (
+                        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    ),
+                },
+                timeout=timeout,
+            )
+            _data = _resp.json()
+            _room = _data.get("data", {}).get("liveRoom", {})
+
+            if _room.get("status") != 2:
+                log_debug(
+                    "extract",
+                    f"TikTok-Live API: status={_room.get('status')} (nicht live)",
+                )
+                return None, f"tiktok_not_live_{_room.get('status')}"
+
+            _sd = _room.get("streamData", {}).get("pull_data", {}).get("stream_data", "")
+            if not _sd:
+                return None, "tiktok_no_stream_data"
+
+            _parsed = _json.loads(_sd)
+            _data_block = _parsed.get("data", {})
+
+            for _quality in ("ao", "hd"):
+                _q = _data_block.get(_quality, {}).get("main", {})
+                if not _q:
+                    continue
+                _url = _q.get("flv") or _q.get("cmaf") or _q.get("hls")
+                if _url:
+                    log_debug(
+                        "extract",
+                        f"✅ TikTok-Live API ({_quality}): {_url[:80]}...",
+                    )
+                    return _url, f"tiktok_live_api_{_quality}"
+
+            return None, "tiktok_no_url"
+        except Exception as e:
+            log_debug("extract", f"⚠️ TikTok-Live API-Fehler: {e}")
+            return None, f"tiktok_api_exception_{type(e).__name__}"
+
     def _extract_audio_url(
         self,
         video_url: str,
@@ -55255,6 +56026,8 @@ class FFmpegManager:
         url_lower = video_url.lower()
         is_youtube = "youtube.com" in url_lower or "youtu.be" in url_lower
         is_twitch = "twitch.tv" in url_lower
+        # [FIX-v62] TikTok-Live erkennen (API-Fallback gegen yt-dlp-Captcha)
+        is_tiktok_live = ("tiktok.com" in url_lower) and ("/live" in url_lower)
 
         is_live = False
         if is_youtube or is_twitch:
@@ -55264,6 +56037,15 @@ class FFmpegManager:
             log_debug("extract", f"🔗 Direkte Media-URL: {video_url[:80]}...")
             self._audio_cache.put(cache_key, video_url)
             return video_url, "direct"
+
+        # [FIX-v62] TikTok-Live API-Pre-Check (deterministisch, vor yt-dlp)
+        if is_tiktok_live:
+            _tt_url, _tt_method = self._try_tiktok_live_api(video_url, timeout)
+            if _tt_url:
+                log_debug("extract", f"✅ TikTok-Live API: {_tt_url[:80]}...")
+                self._audio_cache.put(cache_key, _tt_url)
+                return _tt_url, _tt_method
+            log_debug("extract", f"⚠️ TikTok-Live API failed: {_tt_method}")
 
         extraction_funcs = []
 
@@ -56488,11 +57270,43 @@ class FFmpegManager:
         max_retries: int = 2,
         retry_delay: float = 1.0,
     ) -> str | None:
-        """Erstellt eine temporäre Cookie-Datei im Netscape-Format für FFmpeg."""
+        """Erstellt eine temporäre Cookie-Datei im Netscape-Format für FFmpeg.
+
+        Extrahiert YouTube-Cookies aus dem Browser (bevorzugt Firefox) über
+        vier Fallback-Methoden und schreibt sie in eine Netscape-konforme
+        Datei, die FFmpeg/yt-dlp lesen können.
+
+        Extraktionsreihenfolge:
+            1. yt-dlp Python-API (cookiejar.save) – zuverlässigste Methode
+            2. browser_cookie3 (Firefox, Chromium, Chrome, Brave, Edge)
+            3. YtDlpHelper (projektintern)
+            4. Konfigurierte Cookie-Datei (settings.cookie_file)
+
+        Die Datei wird atomar geschrieben (temp → rename) und mit chmod
+        0600 geschützt. Erfolgreiche Extraktionen werden für 5 Minuten
+        gecacht (_cookie_file_cache_ttl). Fehler werden für 60 Sekunden
+        negativ gecacht (_cookie_fail_cache_ttl), um wiederholte
+        fehlschlagende Extraktionen zu vermeiden.
+
+        Netscape-Flags werden korrekt gesetzt:
+            - __Secure-* → secure=TRUE, domain=.youtube.com
+            - __Host-*   → secure=TRUE, include_sub=FALSE, domain=youtube.com
+            - sonstige   → secure=FALSE, domain=.youtube.com
+
+        Args:
+            force_refresh: Cache umgehen und neu extrahieren.
+            max_retries: Maximale Anzahl Wiederholungen bei Extraktionsfehlern.
+            retry_delay: Basis-Wartezeit zwischen Retries in Sekunden
+                (exponentielles Backoff: 1×, 2×, 4× …).
+
+        Returns:
+            Pfad zur temporären Cookie-Datei oder None bei Fehlern.
+        """
+        from typing import Any
+
         import logging
         import os
         import shutil
-        import subprocess
         import tempfile
         import threading
         import time
@@ -56501,6 +57315,7 @@ class FFmpegManager:
         logger = logging.getLogger("dragon")
         debug_level = getattr(self, "debug_level", 0)
 
+        # ── Lazy-Init der Cache-Attribute ──────────────────────────────────
         if not hasattr(self, "_cookie_file_cache"):
             self._cookie_file_cache = None
             self._cookie_file_cache_time = 0.0
@@ -56513,6 +57328,7 @@ class FFmpegManager:
             self._cookie_last_error = None
             self._cookie_error_count = 0
 
+        # ── Logging-Helper ─────────────────────────────────────────────────
         def _log(msg: str, level: int = 3) -> None:
             if level <= debug_level:
                 logger.debug(f"[COOKIE] {msg}")
@@ -56526,37 +57342,48 @@ class FFmpegManager:
         def _err(msg: str) -> None:
             logger.error(f"[COOKIE] ❌ {msg}")
 
+        # ── Validierung des Cookie-Strings ─────────────────────────────────
         def _validate_cookie_string(cookie_str: str) -> bool:
-            """Prüft, ob der Cookie-String mindestens ein YouTube-relevantes Cookie enthält."""
+            """Prüft, ob der Cookie-String mindestens ein YouTube-relevantes
+            Cookie enthält."""
             if not cookie_str or len(cookie_str) < 20:
                 return False
-            required_patterns = [
+            required_patterns = (
                 "__Secure-",
                 "LOGIN_INFO",
                 "SAPISID",
                 "APISID",
                 "HSID",
-            ]
+            )
             return any(pattern in cookie_str for pattern in required_patterns)
 
+        # ── Sanitize einzelner Cookie-Felder ───────────────────────────────
+        def _sanitize_cookie_value(value: str) -> str:
+            """Entfernt Zeichen, die das Netscape-Format brechen würden."""
+            return (
+                value.replace("\t", " ")
+                .replace("\n", "")
+                .replace("\r", "")
+                .strip()
+            )
+
+        # ── Filterung auf YouTube-relevante Cookies ────────────────────────
         def _filter_youtube_cookies(
             cookie_str: str,
             max_cookies: int = 25,
         ) -> str:
             """Filtert den Cookie-String auf relevante YouTube-Cookies.
 
-            P11-5: Priorisierter Filter. SABR-relevante Cookies (__Secure-*PSID*)
-            werden ZUERST genommen; erst danach werden Restslots mit
-            sekundären Cookies aufgefüllt. Vorher: reines Prefix-Matching mit
-            max=15 → nutzlose __Secure-BUCKET/ROLLOUT/YENID verdrängten die
-            wichtigen __Secure-3PSIDTS/1PSIDTS → SABR-UNPLAYABLE.
+            Priorisierter Filter: SABR-/Auth-kritische Cookies
+            (__Secure-*PSID*) werden zuerst genommen; erst danach werden
+            Restslots mit sekundären Cookies aufgefüllt. Reines
+            Prefix-Matching mit max=15 würde sonst nützlose
+            __Secure-BUCKET/ROLLOUT/YENID die wichtigen
+            __Secure-3PSIDTS/1PSIDTS verdrängen → SABR-UNPLAYABLE.
             """
             if not cookie_str:
                 return ""
 
-            # Priorität: SABR-/Auth-kritische Cookies in exakter Reihenfolge.
-            # Reihenfolge zählt: wichtigste zuerst, damit sie nicht durch
-            # das max_cookies-Limit abgeschnitten werden.
             priority_names = (
                 "__Secure-3PSIDTS",
                 "__Secure-3PSID",
@@ -56576,7 +57403,6 @@ class FFmpegManager:
                 "LSID",
                 "SID",
             )
-            # Sekundär: nützlich, aber nicht kritisch — nur wenn Slots frei.
             secondary_prefixes = (
                 "PREF",
                 "VISITOR_INFO1_LIVE",
@@ -56604,14 +57430,15 @@ class FFmpegManager:
                     by_name[name] = pair
 
             filtered: list[str] = []
-            # Pass 1 — Priorität exakte Namen
+
+            # Pass 1: Priorität exakte Namen
             for name in priority_names:
                 if name in by_name:
                     filtered.append(by_name[name])
                     if len(filtered) >= max_cookies:
                         break
 
-            # Pass 2 — Sekundär mit Prefix-Match, Rest-Slots füllen
+            # Pass 2: Sekundär mit Prefix-Match, Rest-Slots füllen
             if len(filtered) < max_cookies:
                 for pair in pairs:
                     if "=" not in pair:
@@ -56630,7 +57457,6 @@ class FFmpegManager:
 
             result = "; ".join(filtered)
             if filtered:
-                # Diagnose: sind die wichtigsten SABR-Cookies drin?
                 has_3psidts = "__Secure-3PSIDTS" in by_name
                 has_1psidts = "__Secure-1PSIDTS" in by_name
                 _log(
@@ -56643,6 +57469,7 @@ class FFmpegManager:
                 )
             return result
 
+        # ── Validierung der Cookie-Datei ───────────────────────────────────
         def _validate_cookie_file(path: str) -> bool:
             """Prüft, ob die Datei ein gültiges Netscape-Cookie-Format hat."""
             if not path or not os.path.exists(path):
@@ -56650,9 +57477,7 @@ class FFmpegManager:
             try:
                 with open(path, encoding="utf-8") as f:
                     first_line = f.readline().strip()
-                    if not first_line.startswith(
-                        "# Netscape HTTP Cookie File",
-                    ):
+                    if not first_line.startswith("# Netscape HTTP Cookie File"):
                         return False
                     for line in f:
                         if line.strip() and not line.startswith("#"):
@@ -56663,11 +57488,22 @@ class FFmpegManager:
             except Exception:
                 return False
 
+        # ── Atomares Schreiben der Cookie-Datei ────────────────────────────
         def _write_cookie_file_atomic(
             cookie_str: str,
             method: str,
         ) -> str | None:
-            """Schreibt die Cookie-Datei atomar (temp-Datei → rename)."""
+            """Schreibt die Cookie-Datei atomar (temp-Datei → rename).
+
+            Berücksichtigt Netscape-Flags korrekt:
+                - __Secure-* → secure=TRUE, domain=.youtube.com
+                - __Host-*   → secure=TRUE, include_sub=FALSE, domain=youtube.com
+                - sonstige   → secure=FALSE, domain=.youtube.com
+
+            Ohne diese Flags lehnt FFmpeg die __Secure-Cookies ab – genau
+            die Cookies, die SABR-Streams brauchen. Die vorherige Version
+            schrieb pauschal secure=FALSE für alle Cookies.
+            """
             if not cookie_str:
                 return None
 
@@ -56680,11 +57516,15 @@ class FFmpegManager:
                 )
                 os.close(fd)
 
-                with open(temp_path, "w", encoding="utf-8") as f:
+                # newline="\n" erzwingt LF – Netscape-Format erwartet das.
+                with open(
+                    temp_path,
+                    "w",
+                    encoding="utf-8",
+                    newline="\n",
+                ) as f:
                     f.write("# Netscape HTTP Cookie File\n")
-                    f.write(
-                        "# This file was generated by Dragon Whisperer\n",
-                    )
+                    f.write("# This file was generated by Dragon Whisperer\n")
                     f.write(f"# Source: {method}\n")
                     f.write(
                         f"# Created: {time.strftime('%Y-%m-%d %H:%M:%S')}\n\n",
@@ -56696,25 +57536,51 @@ class FFmpegManager:
                         if "=" not in pair:
                             continue
                         name, value = pair.split("=", 1)
-                        if name and value:
-                            f.write(
-                                f".youtube.com\tTRUE\t/\tFALSE\t0\t{name}\t{value}\n",
-                            )
-                            written += 1
+                        name = name.strip()
+                        value = value.strip()
+                        if not name or not value:
+                            continue
+
+                        # __Secure- und __Host- Cookies MÜSSEN secure=TRUE haben.
+                        is_secure = name.startswith(
+                            "__Secure-",
+                        ) or name.startswith("__Host-")
+                        secure_field = "TRUE" if is_secure else "FALSE"
+
+                        # __Host- Cookies dürfen nur für exakte Domain gelten
+                        # (keine Subdomains) → include_sub=FALSE und domain
+                        # ohne führenden Punkt.
+                        if name.startswith("__Host-"):
+                            domain_field = "youtube.com"
+                            include_sub = "FALSE"
+                        else:
+                            domain_field = ".youtube.com"
+                            include_sub = "TRUE"
+
+                        safe_value = _sanitize_cookie_value(value)
+                        f.write(
+                            f"{domain_field}\t{include_sub}\t/\t"
+                            f"{secure_field}\t0\t{name}\t{safe_value}\n",
+                        )
+                        written += 1
 
                     if written == 0:
                         _warn("Keine verwertbaren Cookie-Paare gefunden")
                         os.unlink(temp_path)
                         return None
 
-                os.chmod(temp_path, 0o600)
+                # 0600 – nur der aktuelle User darf die Datei lesen.
+                try:
+                    os.chmod(temp_path, 0o600)
+                except OSError:
+                    # Windows kennt chmod nicht wirklich – ignorieren.
+                    pass
 
                 cache_dir = tempfile.gettempdir()
                 final_path = os.path.join(
                     cache_dir,
                     f"ffmpeg_cookies_{uuid.uuid4().hex[:8]}.txt",
                 )
-
                 os.replace(temp_path, final_path)
 
                 _log(
@@ -56730,11 +57596,262 @@ class FFmpegManager:
                         os.unlink(temp_path)
                 return None
 
+        # ── Aufräumen alter Temp-Dateien ───────────────────────────────────
+        def _cleanup_stale_cookie_files() -> None:
+            """Löscht ffmpeg_cookies_*-Dateien, die älter als 24h sind.
+
+            Verhindert, dass sich bei häufigen Läufen Temp-Dateien im
+            System-Temp-Verzeichnis ansammeln. Fehler werden still
+            geschluckt – Cleanup darf nie den eigentlichen Flow stören.
+            """
+            try:
+                cache_dir = tempfile.gettempdir()
+                now_ts = time.time()
+                max_age = 86400  # 24h
+                for fname in os.listdir(cache_dir):
+                    if not fname.startswith("ffmpeg_cookies_"):
+                        continue
+                    if not fname.endswith(".txt"):
+                        continue
+                    fpath = os.path.join(cache_dir, fname)
+                    try:
+                        if now_ts - os.path.getmtime(fpath) > max_age:
+                            os.unlink(fpath)
+                            _log(f"🧹 Alte Cookie-Datei gelöscht: {fpath}", 4)
+                    except OSError:
+                        pass
+            except Exception:
+                pass
+
+        # ── Extraktion via yt-dlp Python-API ───────────────────────────────
+        def _extract_via_ytdlp_api(browser: str) -> str | None:
+            """Extrahiert Cookies über die yt-dlp Python-API.
+
+            Wichtig: Der CLI-Flag --cookies ist read-only in yt-dlp. Nur
+            über die Python-API (YoutubeDL.cookiejar.save) lassen sich
+            Cookies exportieren. Die vorherige Version nutzte --cookies
+            zum Schreiben – das konnte nie funktionieren.
+
+            Timeout: 30s (die CLI-Version mit timeout=2 lief immer in
+            TimeoutExpired, weil Browser-Cookie-Extraktion 3–15s dauert).
+            """
+            temp_cookie_file = None
+            try:
+                from yt_dlp import YoutubeDL
+
+                fd, temp_cookie_file = tempfile.mkstemp(
+                    suffix=".txt",
+                    prefix="yt_cookies_",
+                    text=True,
+                )
+                os.close(fd)
+
+                ydl_opts: dict[str, Any] = {
+                    "cookiesfrombrowser": (browser,),
+                    "quiet": True,
+                    "no_warnings": True,
+                    "skip_download": True,
+                }
+                if getattr(self, "_proxy_enabled", False) and getattr(
+                    self,
+                    "_proxy_url",
+                    "",
+                ):
+                    ydl_opts["proxy"] = self._proxy_url
+
+                with YoutubeDL(ydl_opts) as ydl:
+                    ydl.cookiejar.save(
+                        temp_cookie_file,
+                        ignore_discard=True,
+                        ignore_expires=True,
+                    )
+
+                if (
+                    not os.path.exists(temp_cookie_file)
+                    or os.path.getsize(temp_cookie_file) == 0
+                ):
+                    _warn("yt-dlp API lieferte leere Cookie-Datei")
+                    return None
+
+                with open(temp_cookie_file, encoding="utf-8") as f:
+                    lines = f.readlines()
+
+                cookies = []
+                for line in lines:
+                    if line.startswith("#") or not line.strip():
+                        continue
+                    parts = line.strip().split("\t")
+                    if len(parts) >= 7:
+                        cookies.append(f"{parts[5]}={parts[6]}")
+
+                if cookies:
+                    _log(
+                        f"✅ yt-dlp API ({browser}) lieferte "
+                        f"{len(cookies)} Cookies",
+                    )
+                    return "; ".join(cookies)
+
+                _warn("yt-dlp API: keine verwertbaren Cookies in Datei")
+                return None
+
+            except ImportError:
+                _log("⚠️ yt-dlp nicht importierbar")
+                return None
+            except Exception as e:
+                _log(f"⚠️ yt-dlp API Extraktion fehlgeschlagen: {e}")
+                return None
+            finally:
+                if temp_cookie_file and os.path.exists(temp_cookie_file):
+                    with contextlib.suppress(Exception):
+                        os.unlink(temp_cookie_file)
+
+        # ── Extraktion via browser_cookie3 ─────────────────────────────────
+        def _extract_via_browser_cookie3() -> tuple[str | None, str | None]:
+            """Extrahiert Cookies via browser_cookie3 aus allen Browsern.
+
+            Returns:
+                (cookie_str, method) – cookie_str ist None bei Fehler,
+                method ist z.B. "browser-cookie3 (firefox)".
+            """
+            try:
+                import browser_cookie3
+            except ImportError:
+                _log("⚠️ browser_cookie3 nicht installiert")
+                return None, None
+            except Exception as e:
+                _log(f"⚠️ browser_cookie3 Import-Fehler: {e}")
+                return None, None
+
+            browsers = ("firefox", "chromium", "chrome", "brave", "edge")
+            for b in browsers:
+                try:
+                    func = getattr(browser_cookie3, b, None)
+                    if func is None:
+                        continue
+                    cj = func(domain_name=".youtube.com")
+                    cookies = []
+                    for c in cj:
+                        domain_ok = (
+                            c.domain.endswith(".youtube.com")
+                            or c.domain == "youtube.com"
+                        )
+                        if not domain_ok:
+                            continue
+                        # Abgelaufene Cookies überspringen
+                        if (
+                            c.expires is not None
+                            and c.expires != 0
+                            and c.expires <= time.time()
+                        ):
+                            continue
+                        if c.name and c.value:
+                            cookies.append(f"{c.name}={c.value}")
+                    if cookies:
+                        _log(
+                            f"✅ browser-cookie3 ({b}) lieferte "
+                            f"{len(cookies)} Cookies",
+                        )
+                        return "; ".join(cookies), f"browser-cookie3 ({b})"
+                except Exception as e:
+                    _log(f"⚠️ browser-cookie3 ({b}) fehlgeschlagen: {e}")
+                    continue
+            return None, None
+
+        # ── Extraktion via YtDlpHelper ─────────────────────────────────────
+        def _extract_via_ytdlp_helper(
+            force_refresh_inner: bool,
+        ) -> str | None:
+            """Extrahiert Cookies via projektinternen YtDlpHelper."""
+            try:
+                from YtDlpHelper import YtDlpHelper
+
+                cookie_str = YtDlpHelper.get_cookies_string(
+                    browser=getattr(self, "_cookies_browser", "firefox"),
+                    use_cache=True,
+                    force_refresh=force_refresh_inner,
+                )
+                if cookie_str:
+                    _log(
+                        f"✅ YtDlpHelper lieferte Cookies "
+                        f"(Länge: {len(cookie_str)})",
+                    )
+                    return cookie_str
+                return None
+            except ImportError:
+                _log("⚠️ YtDlpHelper nicht importierbar")
+                return None
+            except Exception as e:
+                _log(f"⚠️ YtDlpHelper fehlgeschlagen: {e}")
+                return None
+
+        # ── Extraktion aus konfigurierter Datei ────────────────────────────
+        def _extract_via_config_file() -> str | None:
+            """Extrahiert Cookies aus der in settings.cookie_file
+            konfigurierten Datei (Netscape-Format)."""
+            try:
+                config_file = (
+                    getattr(self.settings, "cookie_file", "")
+                    if hasattr(self, "settings")
+                    else ""
+                )
+                if (
+                    not config_file
+                    or not os.path.exists(config_file)
+                    or os.path.getsize(config_file) == 0
+                ):
+                    return None
+
+                with open(config_file, encoding="utf-8") as f:
+                    lines = f.readlines()
+
+                cookies = []
+                for line in lines:
+                    if line.startswith("#") or not line.strip():
+                        continue
+                    parts = line.strip().split("\t")
+                    if len(parts) >= 7:
+                        cookies.append(f"{parts[5]}={parts[6]}")
+
+                if cookies:
+                    _log(
+                        f"✅ Konfigurierte Cookie-Datei lieferte "
+                        f"{len(cookies)} Cookies",
+                    )
+                    return "; ".join(cookies)
+                return None
+            except Exception as e:
+                _log(f"⚠️ Konfigurierte Cookie-Datei fehlgeschlagen: {e}")
+                return None
+
+        # ── Hauptlogik ─────────────────────────────────────────────────────
         now = time.monotonic()
 
-        # Session 8 - Cookie-Refresh: File-mtime-TTL gegen rotierte Cookies.
+        # Einmaliges Aufräumen alter Temp-Dateien
+        _cleanup_stale_cookie_files()
+
+        # Negativ-Cache prüfen (und ggf. zurücksetzen)
+        with self._cookie_file_cache_lock:
+            if (
+                self._cookie_fail_cache
+                and (now - self._cookie_fail_cache_time)
+                < self._cookie_fail_cache_ttl
+            ):
+                _log("⛔ Negativ-Cache aktiv – überspringe Extraktion")
+                return None
+            # Abgelaufenen Negativ-Cache zurücksetzen – vorher nie passiert,
+            # was zu einem dauerhaft gesetzten Flag führen konnte, wenn die
+            # TTL knapp abgelaufen war.
+            if (
+                self._cookie_fail_cache
+                and (now - self._cookie_fail_cache_time)
+                >= self._cookie_fail_cache_ttl
+            ):
+                self._cookie_fail_cache = False
+
+        # Session 8 – Cookie-Refresh: File-mtime-TTL gegen rotierte Cookies.
         _cookie_max_age = self._get_cookie_file_max_age()
 
+        # Positiv-Cache prüfen (mit mtime-Alterung)
         if not force_refresh:
             with self._cookie_file_cache_lock:
                 if self._cookie_file_cache is not None:
@@ -56764,6 +57881,7 @@ class FFmpegManager:
                             3,
                         )
                         self._cookie_file_cache = None
+
                 if (
                     self._cookie_file_cache is not None
                     and (now - self._cookie_file_cache_time)
@@ -56780,215 +57898,55 @@ class FFmpegManager:
                     )
                     self._cookie_file_cache = None
 
-                if (
-                    self._cookie_fail_cache
-                    and (now - self._cookie_fail_cache_time)
-                    < self._cookie_fail_cache_ttl
-                ):
-                    _log("⛔ Negativ-Cache aktiv – überspringe Extraktion")
-                    return None
-
-        cookie_str = None
-        extraction_method = None
-        last_error = None
+        # ── Extraktionsversuche ────────────────────────────────────────────
+        cookie_str: str | None = None
+        extraction_method: str | None = None
+        last_error: Exception | None = None
 
         for attempt in range(max_retries + 1):
-            if attempt > 0 and attempt > 1:
+            # Exponentielles Backoff vor jedem Retry (auch vor dem ersten).
+            # Vorherige Version hatte `attempt > 0 and attempt > 1` – dadurch
+            # lief der erste Retry ohne Pause, obwohl genau eine Pause bei
+            # transienten Fehlern (Firefox-DB gelockt) nötig wäre.
+            if attempt > 0:
                 delay = retry_delay * (2 ** (attempt - 1))
-                _log(
-                    f"⏳ Warte {delay:.1f}s vor Retry {attempt}/{max_retries}",
-                )
+                _log(f"⏳ Warte {delay:.1f}s vor Retry {attempt}/{max_retries}")
                 time.sleep(delay)
 
             _log(f"🔍 Extraktionsversuch {attempt + 1}/{max_retries + 1}")
 
-            if cookie_str is None and shutil.which("yt-dlp"):
-                try:
-                    browser = getattr(
-                        self,
-                        "_cookies_browser",
-                        "firefox",
-                    )
-                    if (
-                        hasattr(self, "settings")
-                        and self.settings is not None
-                        and hasattr(self.settings, "cookies_browser")
-                    ):
-                        browser = self.settings.cookies_browser
-
-                    fd, temp_cookie_file = tempfile.mkstemp(
-                        suffix=".txt",
-                        prefix="yt_cookies_",
-                        text=True,
-                    )
-                    os.close(fd)
-
-                    cmd = [
-                        "yt-dlp",
-                        "--cookies-from-browser",
-                        browser,
-                        "--cookies",
-                        temp_cookie_file,
-                        "--no-warnings",
-                        "--quiet",
-                        "https://www.youtube.com",
-                    ]
-
-                    if getattr(self, "_proxy_enabled", False) and getattr(
-                        self,
-                        "_proxy_url",
-                        "",
-                    ):
-                        cmd.extend(["--proxy", self._proxy_url])
-
-                    result = subprocess.run(
-                        cmd,
-                        capture_output=True,
-                        timeout=2,
-                        check=False,
-                    )
-
-                    if (
-                        result.returncode == 0
-                        and os.path.exists(temp_cookie_file)
-                        and os.path.getsize(temp_cookie_file) > 0
-                    ):
-                        with open(
-                            temp_cookie_file,
-                            encoding="utf-8",
-                        ) as f:
-                            lines = f.readlines()
-                        cookies = []
-                        for line in lines:
-                            if line.startswith("#") or not line.strip():
-                                continue
-                            parts = line.strip().split("\t")
-                            if len(parts) >= 7:
-                                cookies.append(f"{parts[5]}={parts[6]}")
-                        if cookies:
-                            cookie_str = "; ".join(cookies)
-                            extraction_method = f"yt-dlp ({browser})"
-                            _log(
-                                f"✅ yt-dlp lieferte {len(cookies)} Cookies",
-                            )
-                        else:
-                            _warn("yt-dlp lieferte leere Cookie-Datei")
-
-                    if os.path.exists(temp_cookie_file):
-                        with contextlib.suppress(Exception):
-                            os.unlink(temp_cookie_file)
-
-                except Exception as e:
-                    last_error = e
-                    _log(f"⚠️ yt-dlp Extraktion fehlgeschlagen: {e}")
-
+            # Methode 1: yt-dlp Python-API (zuverlässigste)
             if cookie_str is None:
-                try:
-                    import browser_cookie3
+                browser = getattr(self, "_cookies_browser", "firefox")
+                if (
+                    hasattr(self, "settings")
+                    and self.settings is not None
+                    and hasattr(self.settings, "cookies_browser")
+                ):
+                    browser = self.settings.cookies_browser
+                cookie_str = _extract_via_ytdlp_api(browser)
+                if cookie_str:
+                    extraction_method = f"yt-dlp API ({browser})"
 
-                    browsers = [
-                        "firefox",
-                        "chromium",
-                        "chrome",
-                        "brave",
-                        "edge",
-                    ]
-                    for b in browsers:
-                        try:
-                            func = getattr(browser_cookie3, b, None)
-                            if func is None:
-                                continue
-                            cj = func(domain_name=".youtube.com")
-                            cookies = []
-                            for c in cj:
-                                if (
-                                    c.domain.endswith(".youtube.com")
-                                    or c.domain == "youtube.com"
-                                ):
-                                    if (
-                                        c.expires is None
-                                        or c.expires == 0
-                                        or c.expires > time.time()
-                                    ):
-                                        cookies.append(
-                                            f"{c.name}={c.value}",
-                                        )
-                            if cookies:
-                                cookie_str = "; ".join(cookies)
-                                extraction_method = f"browser-cookie3 ({b})"
-                                _log(
-                                    f"✅ browser-cookie3 ({b}) "
-                                    f"lieferte {len(cookies)} Cookies",
-                                )
-                                break
-                        except Exception as e:
-                            _log(
-                                f"⚠️ browser-cookie3 ({b}) fehlgeschlagen: {e}",
-                            )
-                except ImportError:
-                    _log("⚠️ browser-cookie3 nicht installiert")
-                except Exception as e:
-                    last_error = e
-                    _log(f"⚠️ browser-cookie3 Fehler: {e}")
-
+            # Methode 2: browser_cookie3
             if cookie_str is None:
-                try:
-                    from YtDlpHelper import YtDlpHelper
+                cookie_str, method = _extract_via_browser_cookie3()
+                if cookie_str:
+                    extraction_method = method
 
-                    cookie_str = YtDlpHelper.get_cookies_string(
-                        browser=getattr(
-                            self,
-                            "_cookies_browser",
-                            "firefox",
-                        ),
-                        use_cache=True,
-                        force_refresh=force_refresh or attempt > 0,
-                    )
-                    if cookie_str:
-                        extraction_method = "YtDlpHelper"
-                        _log(
-                            f"✅ YtDlpHelper lieferte Cookies "
-                            f"(Länge: {len(cookie_str)})",
-                        )
-                except ImportError:
-                    _log("⚠️ YtDlpHelper nicht importierbar")
-                except Exception as e:
-                    last_error = e
-                    _log(f"⚠️ YtDlpHelper fehlgeschlagen: {e}")
-
+            # Methode 3: YtDlpHelper (projektintern)
             if cookie_str is None:
-                try:
-                    config_file = (
-                        getattr(self.settings, "cookie_file", "")
-                        if hasattr(self, "settings")
-                        else ""
-                    )
-                    if (
-                        config_file
-                        and os.path.exists(config_file)
-                        and os.path.getsize(config_file) > 0
-                    ):
-                        with open(config_file, encoding="utf-8") as f:
-                            lines = f.readlines()
-                        cookies = []
-                        for line in lines:
-                            if line.startswith("#") or not line.strip():
-                                continue
-                            parts = line.strip().split("\t")
-                            if len(parts) >= 7:
-                                cookies.append(f"{parts[5]}={parts[6]}")
-                        if cookies:
-                            cookie_str = "; ".join(cookies)
-                            extraction_method = f"config_file ({config_file})"
-                            _log(
-                                f"✅ Konfigurierte Cookie-Datei "
-                                f"lieferte {len(cookies)} Cookies",
-                            )
-                except Exception as e:
-                    last_error = e
-                    _log(
-                        f"⚠️ Konfigurierte Cookie-Datei fehlgeschlagen: {e}",
-                    )
+                cookie_str = _extract_via_ytdlp_helper(
+                    force_refresh_inner=force_refresh or attempt > 0,
+                )
+                if cookie_str:
+                    extraction_method = "YtDlpHelper"
+
+            # Methode 4: Config-Datei
+            if cookie_str is None:
+                cookie_str = _extract_via_config_file()
+                if cookie_str:
+                    extraction_method = "config_file"
 
             if cookie_str:
                 break
@@ -57005,6 +57963,7 @@ class FFmpegManager:
             )
             return None
 
+        # ── Filterung und Validierung ──────────────────────────────────────
         filtered_cookie_str = _filter_youtube_cookies(cookie_str)
         if not filtered_cookie_str:
             _warn("Keine YouTube-relevanten Cookies gefunden")
@@ -57014,14 +57973,13 @@ class FFmpegManager:
             return None
 
         if not _validate_cookie_string(filtered_cookie_str):
-            _warn(
-                "Cookie-String enthält keine gültigen YouTube-Cookies",
-            )
+            _warn("Cookie-String enthält keine gültigen YouTube-Cookies")
             with self._cookie_file_cache_lock:
                 self._cookie_fail_cache = True
                 self._cookie_fail_cache_time = time.monotonic()
             return None
 
+        # ── Schreiben ──────────────────────────────────────────────────────
         final_path = _write_cookie_file_atomic(
             filtered_cookie_str,
             extraction_method or "unknown",
@@ -57042,6 +58000,7 @@ class FFmpegManager:
                 self._cookie_fail_cache_time = time.monotonic()
             return None
 
+        # ── Cache aktualisieren ────────────────────────────────────────────
         with self._cookie_file_cache_lock:
             self._cookie_file_cache = final_path
             self._cookie_file_cache_time = time.monotonic()
@@ -57051,7 +58010,8 @@ class FFmpegManager:
         self._register_cookie_cleanup(final_path)
 
         _info(
-            f"✅ Cookie-Datei bereit: {final_path} (Methode: {extraction_method})",
+            f"✅ Cookie-Datei bereit: {final_path} "
+            f"(Methode: {extraction_method})",
         )
         return final_path
 
@@ -57971,6 +58931,25 @@ class FFmpegManager:
         import time
 
         logger = logging.getLogger("dragon")
+        logger.error(
+            f"[DIAG-FM-REGISTER] register_process AUFGERUFEN: "
+            f"self={type(self).__name__}({id(self)}), "
+            f"has_ap={hasattr(self, 'audio_processor')}, "
+            f"has_underscore_ap={hasattr(self, '_audio_processor')}, "
+            f"has_gui={hasattr(self, 'gui')}, "
+            f"has_controller={hasattr(self, 'controller')}"
+        )
+        try:
+            import traceback as _tb
+            _tb_stack = _tb.format_stack()[-12:]
+            logger.error(
+                "[DIAG-FM-REGISTER] Stacktrace (letzte 12 Frames):\n"
+                + "".join(_tb_stack)
+            )
+        except Exception as _tb_e:
+            logger.error(
+                f"[DIAG-FM-REGISTER] Stacktrace-Fehler: {_tb_e}"
+            )
         debug_level = getattr(self, "debug_level", 0)
         start_time = time.monotonic()
         call_id = f"register-{int(time.time() * 1000)}-{id(self)}"
@@ -58210,6 +59189,49 @@ class FFmpegManager:
                                 f"(Name: {_pinfo_rt.name})",
                             )
 
+                    # ▼▼▼ [FIX-v9] Dispatcher-Selbstheilung ▼▼▼
+                    try:
+                        _ap_disp_before = getattr(ap, "_dispatcher", None)
+                        _ap_disp_thread = getattr(ap, "_dispatcher_thread", None)
+                        _ap_disp_started = getattr(ap, "_dispatcher_started", None)
+                        _ap_disp_queue_attr = getattr(ap, "_raw_audio_queue", None)
+                        _log(
+                            1,
+                            f"[FIX-v9] VOR register-Selbstheilung: "
+                            f"ap={id(ap) if ap else None}, "
+                            f"_dispatcher={_ap_disp_before is not None}, "
+                            f"_dispatcher_thread={_ap_disp_thread is not None and _ap_disp_thread.is_alive() if _ap_disp_thread else False}, "
+                            f"_dispatcher_started={_ap_disp_started}, "
+                            f"_raw_audio_queue={_ap_disp_queue_attr is not None}, "
+                            f"pinfo.read_queue={id(pinfo.read_queue) if pinfo.read_queue else None}"
+                        )
+                        if _ap_disp_before is None:
+                            _log(2, "[FIX-v9] _dispatcher=None → versuche _start_dispatcher()")
+                            _sd = getattr(ap, "_start_dispatcher", None)
+                            if callable(_sd):
+                                try:
+                                    _sd_result = _sd()
+                                    _log(1, f"[FIX-v9] _start_dispatcher() Ergebnis: {_sd_result}")
+                                except Exception as _sd_exc:
+                                    _log(1, f"[FIX-v9] _start_dispatcher() Exception: {_sd_exc}")
+                            else:
+                                _log(1, "[FIX-v9] _start_dispatcher ist nicht callable")
+                            import time as _t_v9
+                            # [FIX-v11] Wartezeit reduziert: 50 → 5 Iterationen (500ms)
+                            #   Die Selbstheilung in register_process wartete 5s,
+                            #   obwohl der Dispatcher-Thread bereits läuft. Das
+                            #   führte zu 5s Registrierungs-Delay. Jetzt 500ms.
+                            for _waited in range(5):
+                                if getattr(ap, "_dispatcher", None) is not None:
+                                    _log(1, f"[FIX-v11] _dispatcher nach {_waited*100}ms gesetzt")
+                                    break
+                                _t_v9.sleep(0.1)
+                            _after = getattr(ap, "_dispatcher", None)
+                            _log(1, f"[FIX-v9] NACH Wartezeit: _dispatcher={_after is not None}")
+                    except Exception as _fix9_e:
+                        _log(1, f"[FIX-v9] Selbstheilung-Fehler: {_fix9_e}")
+                    # ▲▲▲ ENDE FIX-v9 ▲▲▲
+
                     if hasattr(ap, "_dispatcher") and ap._dispatcher is not None:
                         dispatcher = ap._dispatcher
                         if hasattr(dispatcher, "_queue"):
@@ -58260,6 +59282,43 @@ class FFmpegManager:
                             _log(3, "✅ dispatcher._queue nachgesetzt")
                             queue_connected = True
 
+                    # ▼▼▼ [FIX-v10] Queue-Fallback Thread-basiert ▼▼▼
+                    #   Der Dispatcher ist in neueren Versionen
+                    #   thread-basiert (_dispatcher_thread + _raw_audio_queue),
+                    #   ohne separates _dispatcher-Objekt. register_process
+                    #   erkennt das nicht → queue_connected bleibt False.
+                    #   Fix: Wenn Dispatcher-Thread lebt und
+                    #   _raw_audio_queue == pinfo.read_queue, ist die
+                    #   Verbindung logisch korrekt.
+                    if not queue_connected:
+                        try:
+                            _disp_thread = getattr(ap, "_dispatcher_thread", None)
+                            _raw_q = getattr(ap, "_raw_audio_queue", None)
+                            _dispatcher_started = bool(getattr(ap, "_dispatcher_started", False))
+                            _disp_thread_alive = (
+                                _disp_thread is not None
+                                and getattr(_disp_thread, "is_alive", lambda: False)()
+                            )
+                            _raw_q_matches = _raw_q is pinfo.read_queue
+                            _log(
+                                1,
+                                f"[FIX-v10] Queue-Fallback-Check: "
+                                f"dispatcher_started={_dispatcher_started}, "
+                                f"thread_alive={_disp_thread_alive}, "
+                                f"raw_q_matches={_raw_q_matches}, "
+                                f"raw_q={'None' if _raw_q is None else str(id(_raw_q))}, "
+                                f"read_q={id(pinfo.read_queue)}"
+                            )
+                            if _dispatcher_started and _disp_thread_alive and _raw_q_matches:
+                                queue_connected = True
+                                _log(
+                                    1,
+                                    "[FIX-v10] ✅ queue_connected=True via Thread-Fallback "
+                                    "(Dispatcher-Thread lebt, raw_queue == read_queue)"
+                                )
+                        except Exception as _e10:
+                            _log(1, f"[FIX-v10] Fallback-Fehler: {_e10}")
+                    # ▲▲▲ ENDE FIX-v10 ▲▲▲
                     if not queue_connected:
                         if hasattr(ap, "_pending_queue"):
                             ap._pending_queue = pinfo.read_queue
@@ -60718,7 +61777,7 @@ class FFmpegManager:
         pinfo.read_thread = None
         pinfo.read_queue = None
         pinfo.read_stop = None
-        pinfo.read_buffer = b""
+        pinfo.read_buffer = bytearray()  # [FIX-v14] war b""
 
         if DEBUG_LEVEL >= 3:
             log_debug("ffmpeg", "_stop_read_thread done for %s", process_id)
@@ -61155,7 +62214,7 @@ class FFmpegManager:
         if pinfo.read_buffer:
             collected.append(pinfo.read_buffer)
             remaining -= len(pinfo.read_buffer)
-            pinfo.read_buffer = b""
+            pinfo.read_buffer = bytearray()  # [FIX-v14] war b""
             if DEBUG_LEVEL >= 4:
                 log_debug(
                     "ffmpeg",
@@ -62544,28 +63603,40 @@ class FFmpegManager:
         else:
             threads = 2
 
+        # [FIX-v27b] +nobuffer (sofortiger Exit bei MPEG-TS-Pipe) entfernt,
+        #   +discardcorrupt entfernt (verwirft Frames bei Wallclock-Timestamps),
+        #   probesize/analyzeduration auf 5M erhöht (Format-Erkennung).
+        # [FIX-v29] Kleine probesize/analyzeduration für schnellen Start.
+        #   -probesize 5M blockierte ffmpeg bei langsamen yt-dlp-Streams
+        #   (5MB = ~50s bei 100 kB/s) → Reader bekam 60s keine Daten.
+        #   -analyzeduration 100k = 100ms, -probesize 32k = 32kB.
+        #   +genpts entfernt (MPEG-TS hat eigene PTS → Kollision).
+        # [FIX-v35] probesize/analyzeduration auf 10M erhöht.
+        #   YouTube/TikTok HLS-Streams haben separate Audio-Streams, die
+        #   mit 32k/100k nicht analysiert werden können → "0 channels".
+        #   10M gibt FFmpeg genug Daten, um den Audio-Stream zu erkennen.
         if is_live or profile in ("realtime", "low_latency"):
             bufsize = "1024k"
-            analyzeduration = "2M"
-            probesize = "1M"
-            extra_flags = "+genpts+discardcorrupt+fastseek+nobuffer"
-            mode_label = "Live/Low-Latency"
+            analyzeduration = "10M"
+            probesize = "10M"
+            extra_flags = "+fastseek"
+            mode_label = "Live/Low-Latency [FIX-v35]"
         else:
             bufsize = bufsize_default
-            analyzeduration = "2M"
-            probesize = "1M"
-            extra_flags = "+genpts+discardcorrupt+fastseek"
-            mode_label = "VOD/Pipe"
+            analyzeduration = "10M"
+            probesize = "10M"
+            extra_flags = "+fastseek"
+            mode_label = "VOD/Pipe [FIX-v35]"
 
-        if _debug_level >= 3:
-            logger.debug(
-                "[PIPE-CMD] 🎬 Modus: %s (analyzeduration=%s, probesize=%s)",
-                mode_label,
-                analyzeduration,
-                probesize,
-            )
+        # [FIX-v35] Diagnose: zeige die tatsächlichen Analyse-Werte (immer)
+        logger.info(
+            "[PIPE-CMD] 🎬 Modus: %s (analyzeduration=%s, probesize=%s)",
+            mode_label,
+            analyzeduration,
+            probesize,
+        )
 
-        log_level = "info" if _debug_level >= 3 else "warning"
+        log_level = "info"  # [FIX-v29] immer info (Diagnose)
         cmd: list[str] = [
             "ffmpeg",
             "-hide_banner",
@@ -62648,7 +63719,11 @@ class FFmpegManager:
             ]
         )
 
-        if is_live:
+        # [FIX-v27] -use_wallclock_as_timestamps 1 ENTFERNT bei pipe:0
+        #   yt-dlp liefert MPEG-TS mit eigenen Timestamps. Wallclock würde
+        #   diese überschreiben → Frames passen nicht mehr → Crash.
+        #   (Falls du es zurückbrauchst: nur bei nicht-pipe Input setzen)
+        if False and is_live:
             cmd.extend(["-use_wallclock_as_timestamps", "1"])
 
         if _force_fmt_valid:
@@ -62666,6 +63741,15 @@ class FFmpegManager:
                 _effective_force_fmt,
             )
 
+        # [FIX-v35] -probesize/-analyzeduration müssen VOR -i stehen
+        #   (FFmpeg-Input-Optionen). Sind sie bereits gesetzt? Wenn nicht,
+        #   hier einfügen (Sicherheitsnetz).
+        _has_probesize = any(p == "-probesize" for p in cmd)
+        _has_analyzeduration = any(p == "-analyzeduration" for p in cmd)
+        if not _has_probesize:
+            cmd.extend(["-probesize", probesize])
+        if not _has_analyzeduration:
+            cmd.extend(["-analyzeduration", analyzeduration])
         cmd.extend(["-i", "pipe:0"])
         audio_filter: str | None = None
 
@@ -63097,6 +64181,11 @@ class AppSettings:
     cookies_notice_shown: bool = False
     cookies_browser: str = "firefox"
     translate_active: bool = True
+
+    # [FIX-v37a] Mikrofon-Einstellungen
+    audio_input_device: str = ""       # Name des bevorzugten Mikrofons
+    mic_chunk_seconds: float = 5.0     # Chunk-Größe für Mikrofon
+    mic_vad_enabled: bool = False      # Voice Activity Detection
 
     @staticmethod
     def _read_json_safe(
@@ -93514,6 +94603,8 @@ class InstallDependencyDialog(BaseDialog):
                 "loky",
                 "requests",
                 "aiohttp",
+                "yt-dlp-ejs", 
+                "deno",
             },
         ),
     }
@@ -93528,8 +94619,9 @@ class InstallDependencyDialog(BaseDialog):
     }
 
     PACKAGE_GROUP_HIGHLIGHTED: ClassVar[frozenset[str]] = frozenset({"basis"})
+    YOUTUBE_PYTHON_PACKAGES: ClassVar[set[str]] = {"yt-dlp-ejs", "deno"}
     CRITICAL_PYTHON_PACKAGES: ClassVar[set[str]] = (
-        BASIS_PYTHON_PACKAGES | FEATURE_PYTHON_PACKAGES
+        BASIS_PYTHON_PACKAGES | FEATURE_PYTHON_PACKAGES | YOUTUBE_PYTHON_PACKAGES
     )
 
     _PYTHON_PACKAGE_MODULE_MAP: ClassVar[dict[str, str]] = {
@@ -93553,6 +94645,8 @@ class InstallDependencyDialog(BaseDialog):
         "pywin32": "win32api",
         "loky": "loky",
         "nltk": "nltk",
+        "yt-dlp-ejs": "yt_dlp_ejs",
+        "deno": "deno",
     }
 
     SYSTEM_PACKAGES: ClassVar[dict[str, dict[str, str]]] = {
@@ -93567,9 +94661,12 @@ class InstallDependencyDialog(BaseDialog):
             "apt": "yt-dlp",
             "pacman": "yt-dlp",
             "brew": "yt-dlp",
-            "pip": "yt-dlp",
+            "pip": "yt-dlp[default,deno]",
             "winget": "yt-dlp.yt-dlp",
         },
+        "deno": {
+            "pip": "deno",
+        },        
         "vlc": {"apt": "vlc", "pacman": "vlc", "brew": "vlc", "winget": "VideoLAN.VLC"},
         "espeak": {
             "apt": "espeak",
@@ -95649,6 +96746,22 @@ class InstallDependencyDialog(BaseDialog):
                 False,
             ),
             (
+                "yt-dlp-ejs",
+                "yt-dlp-ejs (YouTube JS-Solver)",
+                "yt_dlp_ejs",
+                "yt-dlp-ejs",
+                True,   # critical
+                False,
+            ),
+            (
+                "deno",
+                "Deno (JS-Laufzeit für YouTube)",
+                "deno",
+                "deno",
+                True,   # critical
+                False,
+            ),
+            (
                 "pywin32",
                 "pywin32 (Windows only)",
                 "win32api",
@@ -95657,7 +96770,6 @@ class InstallDependencyDialog(BaseDialog):
                 True,
             ),
         ]
-
         if not hasattr(self, "_package_availability_cache"):
             self._package_availability_cache: dict[str, bool] = {}
         if not hasattr(self, "_package_version_cache"):
@@ -114298,6 +115410,1285 @@ class DragonWhispererGUI:
                 "update_stream_info wird nicht funktionieren",
             )
 
+    # ══════════════════════════════════════════════════════════════════
+    # [FIX-v37b] MIKROFON-GUI (MicLive-Button + Geräteauswahl)
+    # ══════════════════════════════════════════════════════════════════
+
+    def _build_microphone_controls(self, parent):
+        """Erstellt die Mikrofon-Steuerung (MicLive-Button + Geräteauswahl).
+
+        Wird aus WhisperLayoutManager.create_layout() aufgerufen, direkt
+        nach create_compact_control_panel(input_frame).
+
+        Widgets:
+          - self._mic_device_combo (ttk.Combobox, Geräteauswahl)
+          - self.mic_live_btn (tk.Button, Toggle Start/Stop)
+          - self._mic_status_label (tk.Label, Status)
+        """
+        import logging
+        import tkinter as tk
+        from tkinter import ttk
+
+        _logger = logging.getLogger("dragon")
+        theme = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+
+        # Defensive Init
+        if not hasattr(self, "_mic_active"):
+            self._mic_active = False
+        if not hasattr(self, "_mic_device_indices"):
+            self._mic_device_indices = []
+        if not hasattr(self, "_mic_ready"):
+            self._mic_ready = False
+
+        mic_frame = tk.Frame(parent, bg=theme.BG_PRIMARY)
+        try:
+            mic_frame.pack(fill="x", pady=(8, 0))
+        except tk.TclError:
+            # Fallback: grid (falls parent grid verwendet)
+            try:
+                mic_frame.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+            except tk.TclError:
+                _logger.warning("mic_frame konnte nicht gepackt werden")
+                return
+
+        # Label
+        try:
+            tk.Label(
+                mic_frame,
+                text="🎤 Mikrofon:",
+                bg=theme.BG_PRIMARY,
+                fg=theme.TEXT_PRIMARY,
+                font=Fonts.PRIMARY,
+            ).pack(side="left", padx=(0, 5))
+        except Exception:
+            pass
+
+        # Combobox (Geräteauswahl)
+        self._mic_device_combo = None
+        try:
+            self._mic_device_combo = ttk.Combobox(
+                mic_frame,
+                state="readonly",
+                width=35,
+                font=Fonts.SMALL,
+                style="Dark.TCombobox",
+            )
+            self._mic_device_combo.pack(side="left", padx=5)
+            self._mic_device_combo.bind(
+                "<<ComboboxSelected>>",
+                self._on_mic_device_changed,
+            )
+
+            # [FIX-v38] Dropdown-Toplevel soll nicht im Vordergrund bleiben.
+            #   Das Dropdown ist ein separates Toplevel-Fenster. Wir setzen
+            #   "-topmost 0", sobald es erstellt wird, und schließen es bei
+            #   FocusOut des Hauptfensters.
+            def _fix_combobox_dropdown(event=None, _combo=self._mic_device_combo):
+                try:
+                    popdown = _combo.tk.call(
+                        "ttk::combobox::PopdownWindow", _combo
+                    )
+                    if popdown:
+                        _combo.tk.call(
+                            "wm", "attributes", popdown, "-topmost", 0
+                        )
+                except Exception:
+                    pass
+
+            # [FIX-v39] FocusOut-Handler ENTFERNT – er schloss das Dropdown
+            #   sofort beim Öffnen (Fokus verliert die Combobox).
+            #   Stattdessen: nur -topmost 0 setzen.
+            self._mic_device_combo.bind("<Button-1>", _fix_combobox_dropdown)
+            try:
+                ToolTip(
+                    self._mic_device_combo,
+                    "Wählen Sie das Mikrofon für die Live-Transkription aus.",
+                )
+            except Exception:
+                pass
+        except Exception as e:
+            _logger.warning("Mikrofon-Combobox: %s", e)
+
+        # MicLive-Button (Toggle)
+        try:
+            self.mic_live_btn = tk.Button(
+                mic_frame,
+                text="🎤 MicLive",
+                command=self._on_mic_live_toggle,
+                bg=theme.BG_TERTIARY,
+                fg=theme.TEXT_PRIMARY,
+                font=Fonts.BUTTON,
+                padx=15,
+                pady=4,
+                cursor="hand2",
+                activebackground=theme.DRAGON_GREEN_LIGHT,
+                activeforeground=theme.TEXT_PRIMARY,
+            )
+            self.mic_live_btn.pack(side="left", padx=5)
+            try:
+                ToolTip(
+                    self.mic_live_btn,
+                    "🎤 Mikrofon-Aufnahme starten/stoppen\n"
+                    "(Live-Transkription + Übersetzung)",
+                )
+            except Exception:
+                pass
+        except Exception as e:
+            _logger.warning("MicLive-Button: %s", e)
+            self.mic_live_btn = None
+
+        # Status-Label (detailliert)
+        try:
+            self._mic_status_label = tk.Label(
+                mic_frame,
+                text="",
+                bg=theme.BG_PRIMARY,
+                fg=theme.TEXT_SECONDARY,
+                font=Fonts.SMALL,
+            )
+            self._mic_status_label.pack(side="left", padx=10)
+        except Exception:
+            self._mic_status_label = None
+
+        # [FIX-v45] Lade-/Bereitschafts-Anzeige (neben dB-Label)
+        #   Zeigt 4 Zustände: Bereit / Lädt / Aktiv / Kein Gerät
+        # [FIX-v55c] In-Memory-Attribut für gespeicherte Auswahl (Session)
+        if not hasattr(self, "_mic_saved_selection"):
+            self._mic_saved_selection = ""
+
+        # [FIX-v51] Initial "⏳ Lädt..." – der AudioProcessor ist noch
+        #   nicht bereit (wird per _safe_after(800, _refresh_mic_devices)
+        #   initialisiert). Wechselt zu "Bereit", sobald die Geräte geladen
+        #   sind und ein Gerät ausgewählt wurde.
+        try:
+            self._mic_load_label = tk.Label(
+                mic_frame,
+                text="⏳ Lädt...",
+                bg=theme.BG_PRIMARY,
+                fg=theme.WARNING,
+                font=Fonts.SMALL,
+            )
+            self._mic_load_label.pack(side="left", padx=(10, 5))
+            # Flag: wird in _refresh_mic_devices auf True gesetzt
+            self._mic_ready = False
+        except Exception:
+            self._mic_load_label = None
+            self._mic_ready = False
+
+        # [FIX-v41] VU-Meter (Canvas rechts neben MicLive)
+        try:
+            self._mic_vu_canvas = tk.Canvas(
+                mic_frame,
+                width=120,
+                height=14,
+                bg=theme.BG_TERTIARY,
+                highlightthickness=1,
+                highlightbackground=theme.BORDER,
+            )
+            self._mic_vu_canvas.pack(side="left", padx=(10, 5))
+            # Hintergrund-Rechteck (leer)
+            self._mic_vu_bg = self._mic_vu_canvas.create_rectangle(
+                0, 0, 120, 14, fill=theme.BG_TERTIARY, outline=""
+            )
+            # Pegel-Rechteck (wird dynamisch angepasst)
+            self._mic_vu_bar = self._mic_vu_canvas.create_rectangle(
+                0, 0, 0, 14, fill=theme.SUCCESS, outline=""
+            )
+            # dB-Label
+            self._mic_vu_label = tk.Label(
+                mic_frame,
+                text="-∞ dB",
+                bg=theme.BG_PRIMARY,
+                fg=theme.TEXT_SECONDARY,
+                font=Fonts.SMALL,
+                width=8,
+            )
+            self._mic_vu_label.pack(side="left", padx=(2, 5))
+
+            # VU-Update-Schleife starten (50ms)
+            try:
+                _safe_after = getattr(self, "_safe_after", None)
+                if callable(_safe_after):
+                    _safe_after(200, self._update_mic_vu_meter)
+            except Exception:
+                pass
+        except Exception as _vu_e:
+            _logger.warning("VU-Meter konnte nicht erstellt werden: %s", _vu_e)
+            self._mic_vu_canvas = None
+            self._mic_vu_label = None
+
+        # [FIX-v41] Level-Update-Methode (wird per after aufgerufen)
+        if not hasattr(self, "_update_mic_vu_meter"):
+            def _update_mic_vu_meter(self):
+                """Aktualisiert das VU-Meter (dBFS → Rechteck-Breite)."""
+                try:
+                    if not getattr(self, "_mic_active", False):
+                        # Nicht aktiv → zurücksetzen
+                        if getattr(self, "_mic_vu_canvas", None) is not None:
+                            try:
+                                self._mic_vu_canvas.coords(
+                                    self._mic_vu_bar, 0, 0, 0, 14
+                                )
+                                if getattr(self, "_mic_vu_label", None) is not None:
+                                    self._mic_vu_label.config(text="-∞ dB")
+                            except Exception:
+                                pass
+                        # Weiterplanen
+                        try:
+                            if hasattr(self, "root") and self.root is not None:
+                                self.root.after(200, self._update_mic_vu_meter)
+                        except Exception:
+                            pass
+                        return
+
+                    # dBFS-Wert holen
+                    _ap = getattr(self, "audio_processor", None)
+                    if _ap is not None:
+                        _dbfs = float(getattr(_ap, "_mic_level_dbfs", -100.0))
+                        _rms = float(getattr(_ap, "_mic_level_rms", 0.0))
+                        _chunks = int(getattr(_ap, "_mic_chunks_total", 0))
+                    else:
+                        _dbfs = -100.0
+                        _rms = 0.0
+                        _chunks = 0
+
+                    # [FIX-v44] VU-Diagnose alle 5s auf ERROR-Level
+                    try:
+                        import time as _t44
+                        _now = _t44.monotonic()
+                        _last = getattr(self, "_mic_vu_last_log", 0.0)
+                        if _now - _last >= 5.0:
+                            logger.error(
+                                "🎤 [VU] dBFS=%.1f, RMS=%.1f, chunks=%d "
+                                "(grün=-30..-6, rot=>-6, grau=<-30)",
+                                _dbfs, _rms, _chunks,
+                            )
+                            # Warnung wenn zu leise (RMS < 100 = ~-50 dBFS)
+                            if _dbfs < -50.0 and _chunks > 0:
+                                logger.warning(
+                                    "🎤 [VU] ⚠️ Mikrofon-Signal sehr leise "
+                                    "(dBFS=%.1f) – Lautstärke in OS-Einstellungen erhöhen?",
+                                    _dbfs,
+                                )
+                            self._mic_vu_last_log = _now
+                    except Exception:
+                        pass
+
+                    # Farbe nach dBFS
+                    _theme = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+                    if _dbfs > -6.0:
+                        _color = _theme.ERROR  # rot – Übersteuerung
+                    elif _dbfs > -30.0:
+                        _color = _theme.SUCCESS  # grün – optimal
+                    else:
+                        _color = _theme.TEXT_SECONDARY  # grau – zu leise
+
+                    # Rechteck-Breite: -60 dB bis 0 dB → 0 bis 120px
+                    if _dbfs <= -60.0:
+                        _width = 0
+                    elif _dbfs >= 0.0:
+                        _width = 120
+                    else:
+                        _width = int((_dbfs + 60.0) / 60.0 * 120.0)
+
+                    if getattr(self, "_mic_vu_canvas", None) is not None:
+                        try:
+                            self._mic_vu_canvas.coords(
+                                self._mic_vu_bar, 0, 0, _width, 14
+                            )
+                            self._mic_vu_canvas.itemconfig(self._mic_vu_bar, fill=_color)
+                        except Exception:
+                            pass
+                    if getattr(self, "_mic_vu_label", None) is not None:
+                        try:
+                            if _dbfs <= -60.0:
+                                _txt = "-∞ dB"
+                            else:
+                                _txt = f"{_dbfs:+.0f} dB"
+                            self._mic_vu_label.config(text=_txt, fg=_color)
+                        except Exception:
+                            pass
+
+                    # [FIX-v46] Status-Label – nutzt _mic_active (4 Zustände)
+                    #   Vorher wurde 'Lädt...' angezeigt, obwohl Aufnahme
+                    #   gestoppt war (weil chunks==0 auch bei Stopp gilt).
+                    if getattr(self, "_mic_load_label", None) is not None:
+                        try:
+                            _ll = self._mic_load_label
+                            _theme2 = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+                            _ap2 = getattr(self, "audio_processor", None)
+                            _active2 = bool(getattr(_ap2, "_mic_active", False)) if _ap2 else False
+                            _chunks2 = int(getattr(_ap2, "_mic_chunks_total", 0)) if _ap2 else 0
+
+                            if not _active2:
+                                # Mikrofon gestoppt → Bereit
+                                _ll.config(
+                                    text="Bereit",
+                                    fg=_theme2.TEXT_SECONDARY,
+                                )
+                            elif _chunks2 == 0:
+                                # Aufnahme läuft, aber noch keine Chunks
+                                # (die ersten 5 Sekunden nach Start)
+                                _ll.config(
+                                    text="⏳ Lädt...",
+                                    fg=_theme2.WARNING,
+                                )
+                            elif _dbfs > -55.0:
+                                # Chunks kommen + Pegel ok → Aktiv
+                                _ll.config(
+                                    text="🎤 Aktiv",
+                                    fg=_theme2.SUCCESS,
+                                )
+                            else:
+                                # Chunks kommen, aber Pegel zu niedrig
+                                _ll.config(
+                                    text="🔇 Leise",
+                                    fg=_theme2.WARNING,
+                                )
+                        except Exception:
+                            pass
+
+                    # Weiterplanen (50ms)
+                    try:
+                        if hasattr(self, "root") and self.root is not None:
+                            self.root.after(50, self._update_mic_vu_meter)
+                    except Exception:
+                        pass
+                except Exception as _e:
+                    logger.debug("VU-Update: %s", _e)
+
+            # Methode an die Klasse binden (monkey-patch)
+            try:
+                _cls = type(self)
+                if not hasattr(_cls, "_update_mic_vu_meter"):
+                    setattr(_cls, "_update_mic_vu_meter", _update_mic_vu_meter)
+            except Exception:
+                pass
+
+        # [FIX-v53] Test-Button (3s Aufnahme mit dBFS-Anzeige)
+        try:
+            self._mic_test_btn = tk.Button(
+                mic_frame,
+                text="🎙️ Test",
+                command=self._on_mic_test_clicked,
+                bg=theme.BG_TERTIARY,
+                fg=theme.TEXT_PRIMARY,
+                font=Fonts.SMALL,
+                padx=8,
+                pady=2,
+                cursor="hand2",
+            )
+            self._mic_test_btn.pack(side="left", padx=(5, 0))
+            try:
+                ToolTip(
+                    self._mic_test_btn,
+                    "🎙️ Mikrofon testen\n"
+                    "Nimmt 3 Sekunden auf und zeigt den Pegel.\n"
+                    "Du siehst sofort ob das gewählte Mikrofon funktioniert.",
+                )
+            except Exception:
+                pass
+        except Exception as _tb53:
+            _logger.warning("Test-Button: %s", _tb53)
+            self._mic_test_btn = None
+
+        self._mic_ready = True
+        _logger.info("🎤 Mikrofon-Steuerung erstellt")
+
+        # Geräte laden (verzögert, falls AudioProcessor noch nicht bereit)
+        try:
+            _safe_after = getattr(self, "_safe_after", None)
+            if callable(_safe_after):
+                _safe_after(800, self._refresh_mic_devices)
+            elif hasattr(self, "root") and self.root is not None:
+                self.root.after(800, self._refresh_mic_devices)
+        except Exception as e:
+            _logger.debug("Mikrofon-Refresh-Scheduling: %s", e)
+
+    def _refresh_mic_devices(self):
+        """Füllt die Mikrofon-Combobox mit verfügbaren Geräten.
+
+        [FIX-v41] In Thread ausgelagert – sd.query_devices() blockiert
+        auf Linux (ALSA) manchmal 2–5 Sekunden und friert den GUI-Thread ein.
+        """
+        import logging
+        import threading
+        _logger = logging.getLogger("dragon")
+
+        combo = getattr(self, "_mic_device_combo", None)
+        if combo is None:
+            return
+
+        ap = getattr(self, "audio_processor", None)
+        if ap is None:
+            try:
+                _safe_after = getattr(self, "_safe_after", None)
+                if callable(_safe_after):
+                    _safe_after(500, self._refresh_mic_devices)
+            except Exception:
+                pass
+            return
+
+        def _worker():
+            try:
+                devices = ap._list_microphone_devices()
+            except Exception as e:
+                _logger.warning("Mikrofon-Liste: %s", e)
+                devices = []
+            # Zurück in GUI-Thread
+            try:
+                _safe_after = getattr(self, "_safe_after", None)
+                if callable(_safe_after):
+                    _safe_after(
+                        0,
+                        lambda: self._apply_mic_devices_to_combobox(devices),
+                    )
+                elif hasattr(self, "root") and self.root is not None:
+                    self.root.after(
+                        0,
+                        lambda: self._apply_mic_devices_to_combobox(devices),
+                    )
+            except Exception as e:
+                _logger.debug("Mikrofon-Liste (GUI-Update): %s", e)
+
+        threading.Thread(
+            target=_worker,
+            name="DW-MicRefresh",
+            daemon=True,
+        ).start()
+
+    def _apply_mic_devices_to_combobox(self, devices):
+        """Wendet die Geräte-Liste auf die Combobox an (GUI-Thread).
+
+        [FIX-v43] Vollständiger Body – in v41 fehlte er (Combobox blieb leer).
+        """
+        import logging
+        _logger = logging.getLogger("dragon")
+        combo = getattr(self, "_mic_device_combo", None)
+        if combo is None:
+            return
+
+        if not devices:
+            try:
+                combo["values"] = ["(keine Mikrofone gefunden)"]
+                combo.set("(keine Mikrofone gefunden)")
+            except Exception:
+                pass
+            self._mic_device_indices = []
+            _logger.warning("🎤 Keine Mikrofone gefunden (Liste leer)")
+            return
+
+        # [FIX-v53] Lesbare Namen aus friendly_label
+        #   Format: "🎧 Headset: Arctis Nova 3 [ALSA] (48kHz)"
+        names = []
+        for d in devices:
+            _label = d.get("friendly_label")
+            if not _label:
+                _label = self._friendly_device_label(d)
+            names.append(_label)
+
+        try:
+            combo["values"] = names
+            self._mic_device_indices = [d["index"] for d in devices]
+        except Exception as e:
+            _logger.warning("Mikrofon-Combobox-Werte: %s", e)
+            return
+
+        # [FIX-v55c] Gespeicherte Auswahl wiederherstellen:
+        #   1. JSON-Datei (zuverlässigste, weil unabhängig von save_to_file)
+        #   2. advanced_settings.audio_input_device (Fallback)
+        #   3. In-Memory _mic_saved_selection (falls Session)
+        #   4. Default: erster Eintrag
+        saved = ""
+        try:
+            import json as _json55b
+            from pathlib import Path as _P55b
+            _state_file = _P55b.home() / ".config" / "dragonwhisperer" / "mic_selection.json"
+            if _state_file.exists():
+                _data = _json55b.loads(_state_file.read_text(encoding="utf-8"))
+                saved = _data.get("audio_input_device", "")
+        except Exception:
+            pass
+
+        if not saved:
+            saved = getattr(self, "_mic_saved_selection", "")
+
+        if not saved:
+            try:
+                saved = getattr(self.advanced_settings, "audio_input_device", "")
+            except Exception:
+                saved = ""
+
+        # Matching: exakt ODER fuzzy (enthält-Übereinstimmung)
+        # [FIX-v55d] Fuzzy-Match verbessert:
+        #   Bug in v55c: _saved_parts[-1] nahm den LETZTEN Teil
+        #   ("USB Audio (hw:2,0)") – aber der Gerätename steht VORNE
+        #   ("Arctis Nova 3"). Jetzt: ALLE Teile prüfen.
+        _matched = False
+        if saved:
+            try:
+                if saved in names:
+                    combo.set(saved)
+                    _matched = True
+                    _logger.error("🎤 Auswahl wiederhergestellt (exakt): %s", saved)
+                else:
+                    # [FIX-v55d] Alle Teile des gespeicherten Strings als Kandidaten
+                    _saved_parts = [p.strip() for p in saved.split(":") if p.strip()]
+                    _candidates = []
+                    for _part in _saved_parts:
+                        _clean = _part.split("[")[0].strip()
+                        if _clean:
+                            _candidates.append(_clean.lower())
+                    # Kompletter String als Fallback
+                    _candidates.append(saved.lower())
+
+                    _found = None
+                    for _cand in _candidates:
+                        if not _cand or len(_cand) < 3:
+                            continue
+                        for _i, _n in enumerate(names):
+                            if _cand in _n.lower():
+                                _found = (_i, _n, _cand)
+                                break
+                        if _found:
+                            break
+
+                    if _found:
+                        _i, _n, _cand = _found
+                        combo.current(_i)
+                        _matched = True
+                        _logger.error(
+                            "🎤 Auswahl wiederhergestellt (fuzzy): %s → %s",
+                            _cand[:30], _n[:50],
+                        )
+            except Exception as e:
+                _logger.debug("Auswahl-Wiederherstellung: %s", e)
+
+        if not _matched:
+            try:
+                combo.current(0)
+                _logger.info("🎤 Keine gespeicherte Auswahl – nehme ersten Eintrag")
+            except Exception:
+                pass
+
+        _logger.error(
+            "🎤 %d Mikrofon(e) in Combobox geladen: %s",
+            len(devices), names[:3],
+        )
+
+        # [FIX-v51] _mic_ready auf True + Status-Label auf "Bereit"
+        #   (Mikrofon ist jetzt auswählbar → "Bereit")
+        self._mic_ready = True
+        _ll51 = getattr(self, "_mic_load_label", None)
+        if _ll51 is not None:
+            try:
+                _th51 = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+                _ll51.config(text="Bereit", fg=_th51.TEXT_SECONDARY)
+            except Exception:
+                pass
+
+        if not devices:
+            try:
+                combo["values"] = ["(keine Mikrofone gefunden)"]
+                combo.set("(keine Mikrofone gefunden)")
+            except Exception:
+                pass
+            self._mic_device_indices = []
+            return
+
+        names = [f"{d['name']} (Idx {d['index']})" for d in devices]
+        try:
+            combo["values"] = names
+            self._mic_device_indices = [d["index"] for d in devices]
+        except Exception as e:
+            _logger.warning("Mikrofon-Combobox-Werte: %s", e)
+            return
+
+        # Gespeicherte Auswahl wiederherstellen
+        saved = getattr(self.advanced_settings, "audio_input_device", "")
+        try:
+            if saved and saved in names:
+                combo.set(saved)
+            else:
+                # Default: System-Default (Index 0) oder erstes Gerät
+                default_idx = None
+                try:
+                    import sounddevice as sd
+                    d = sd.default.device
+                    if isinstance(d, (list, tuple)) and len(d) > 0:
+                        default_idx = d[0]
+                except Exception:
+                    pass
+
+                found = False
+                if default_idx is not None:
+                    for j, idx in enumerate(self._mic_device_indices):
+                        if idx == default_idx:
+                            combo.current(j)
+                            found = True
+                            break
+                if not found:
+                    combo.current(0)
+        except Exception:
+            pass
+
+        _logger.info("🎤 %d Mikrofon(e) geladen", len(devices))
+
+    def _on_mic_device_changed(self, event=None):
+        """Speichert die Mikrofon-Auswahl in AdvancedSettings."""
+        import logging
+        _logger = logging.getLogger("dragon")
+
+        combo = getattr(self, "_mic_device_combo", None)
+        if combo is None:
+            return
+
+        try:
+            selected = combo.get()
+        except Exception:
+            return
+
+        if selected and not selected.startswith("("):
+            # [FIX-v55c] Auswahl-Speicherung robuster:
+            #   1. advanced_settings.audio_input_device
+            #   2. save_to_file() (falls vorhanden)
+            #   3. SEPARATE JSON-Datei (Fallback, unabhängig von save_to_file)
+            #   4. _mic_saved_selection (In-Memory, für aktuelle Session)
+            #   5. Logger-Ausgabe zur Diagnose
+
+            # 1. In-Memory (Session)
+            self._mic_saved_selection = selected
+
+            # 2. In advanced_settings
+            try:
+                if hasattr(self, "advanced_settings"):
+                    self.advanced_settings.audio_input_device = selected
+            except Exception as e:
+                _logger.warning("Mikrofon-Auswahl (In-Memory): %s", e)
+
+            # 3. save_to_file (falls implementiert)
+            try:
+                save_fn = getattr(self.advanced_settings, "save_to_file", None)
+                if callable(save_fn):
+                    save_fn()
+            except Exception as e:
+                _logger.debug("Mikrofon-Auswahl (save_to_file): %s", e)
+
+            # 4. SEPARATE JSON-Datei (persistent, unabhängig von Settings)
+            try:
+                import json as _json55
+                from pathlib import Path as _P55
+                _state_file = _P55.home() / ".config" / "dragonwhisperer" / "mic_selection.json"
+                _state_file.parent.mkdir(parents=True, exist_ok=True)
+                _data = {}
+                if _state_file.exists():
+                    try:
+                        _data = _json55.loads(_state_file.read_text(encoding="utf-8"))
+                    except Exception:
+                        _data = {}
+                _data["audio_input_device"] = selected
+                _data["timestamp"] = __import__("time").time()
+                _state_file.write_text(
+                    _json55.dumps(_data, indent=2),
+                    encoding="utf-8",
+                )
+                _logger.error(
+                    "🎤 Mikrofon-Auswahl gespeichert: %s (JSON + Settings)",
+                    selected,
+                )
+            except Exception as e:
+                _logger.debug("Mikrofon-Auswahl (JSON): %s", e)
+
+            # 5. Diagnose
+            _logger.info("🎤 Mikrofon-Auswahl geändert → %s", selected)
+
+    def _get_selected_mic_device(self):
+        """Gibt den device_index des ausgewählten Mikrofons zurück."""
+        combo = getattr(self, "_mic_device_combo", None)
+        indices = getattr(self, "_mic_device_indices", [])
+        if combo is None or not indices:
+            return None
+        try:
+            idx = combo.current()
+            if 0 <= idx < len(indices):
+                return indices[idx]
+        except Exception:
+            pass
+        return None
+
+    def _on_mic_test_clicked(self):
+        """[FIX-v54] Mikrofon-Test: 3s Aufnahme, zeigt dBFS + Geräte-Diagnose.
+
+        Probiert alle Geräte-Kandidaten (direkt + pulse/pipewire/default)
+        durch, wie es auch MicLive macht. Zeigt:
+          - Welches Gerät gewählt wurde (Combobox)
+          - Welches Gerät tatsächlich geöffnet wurde
+          - dBFS-Wert + Bewertung
+          - Warnung bei Mismatch (z. B. "Arctis gewählt, pulse → internes Mic")
+        """
+        import logging
+        import threading
+        import sys as _sys
+        _logger = logging.getLogger("dragon")
+
+        def _safe_status(text, level="info"):
+            """[FIX-v54] Sichere Status-Methode (Fallback-Chain)."""
+            try:
+                fn = getattr(self, "_set_status", None)
+                if callable(fn):
+                    try:
+                        fn(text, level)
+                        return
+                    except TypeError:
+                        fn(text)
+                        return
+            except Exception:
+                pass
+            try:
+                lbl = getattr(self, "status_label", None)
+                if lbl is not None and lbl.winfo_exists():
+                    lbl.config(text=text)
+                    return
+            except Exception:
+                pass
+            try:
+                fn2 = getattr(self, "_show_status", None)
+                if callable(fn2):
+                    fn2(text)
+                    return
+            except Exception:
+                pass
+            _logger.info("Status: %s", text)
+
+        def _worker():
+            # [FIX-v55c] Test-Flag setzen → Mute-Detection im VU-CB
+            #   wird während des Tests unterdrückt (Test hat eigene Bewertung)
+            self._mic_test_active = True
+            try:
+                import sounddevice as sd
+                import numpy as _np
+
+                device_idx = self._get_selected_mic_device()
+                if device_idx is None:
+                    _logger.error("🎙️ Test: Kein Gerät ausgewählt")
+                    _safe_status("❌ Kein Gerät ausgewählt", "error")
+                    return
+
+                try:
+                    _dinfo = sd.query_devices(device_idx)
+                    _rate = int(_dinfo.get("default_samplerate", 48000))
+                    _dname = _dinfo.get("name", "?")
+                except Exception as e:
+                    _logger.error("🎙️ Test: Geräteinfo: %s", e)
+                    return
+
+                _logger.error(
+                    "🎙️ Test startet: %s (Idx %d, %d Hz) – 3s Aufnahme...",
+                    _dname, device_idx, _rate,
+                )
+                _safe_status(f"🎙️ Test läuft: {_dname} (3s)...", "info")
+
+                _dur = 3.0
+                _candidates = [
+                    {"device": device_idx, "rate": _rate, "channels": 2,
+                     "label": f"{_dname} (direkt ALSA)", "kind": "direct"},
+                    {"device": device_idx, "rate": _rate, "channels": 1,
+                     "label": f"{_dname} (direkt ALSA, mono)", "kind": "direct"},
+                ]
+                if _sys.platform.startswith("linux"):
+                    for _p in ("pulse", "pipewire", "default"):
+                        _candidates.append({
+                            "device": _p, "rate": 48000, "channels": 2,
+                            "label": f"Bridge '{_p}'", "kind": "bridge",
+                        })
+
+                _rec = None
+                _used = None
+                _last_err = None
+                for _cand in _candidates:
+                    try:
+                        _n = int(_cand["rate"] * _dur)
+                        _rec = sd.rec(
+                            _n,
+                            samplerate=_cand["rate"],
+                            channels=_cand["channels"],
+                            dtype="int16",
+                            device=_cand["device"],
+                            blocking=True,
+                        )
+                        _used = _cand
+                        _logger.error(
+                            "🎙️ Test: Kandidat OK: %s (%s, %d Hz, %d ch)",
+                            _cand["label"], _cand["kind"],
+                            _cand["rate"], _cand["channels"],
+                        )
+                        break
+                    except Exception as _ce:
+                        _last_err = _ce
+                        _logger.debug(
+                            "🎙️ Test: Kandidat %s fehlgeschlagen: %s",
+                            _cand["label"], _ce,
+                        )
+                        continue
+
+                if _rec is None:
+                    _logger.error(
+                        "🎙️ Test: Alle Kandidaten fehlgeschlagen: %s", _last_err
+                    )
+                    _safe_status("❌ Test fehlgeschlagen (alle Geräte)", "error")
+                    return
+
+                try:
+                    _mono = _rec.astype(_np.float32).mean(axis=1)
+                    _rms = float(_np.sqrt(_np.mean(_mono * _mono)))
+                    if _rms > 0:
+                        _dbfs = 20.0 * _np.log10(_rms / 32768.0)
+                    else:
+                        _dbfs = -100.0
+                except Exception as e:
+                    _logger.error("🎙️ Test: RMS-Berechnung: %s", e)
+                    return
+
+                # [FIX-v55c] Mismatch-Warnung nur wenn Test mit direktem
+                #   Device-ALSA FEHLGESCHLAGEN ist. Wenn pulse genauso
+                #   funktioniert (dBFS ist gut), ist der Mismatch egal –
+                #   MicLive nutzt sowieso pulse.
+                _mismatch = ""
+                _used_direct = _used["kind"] == "direct"
+                _fallback_to_bridge = _used["kind"] == "bridge"
+
+                if _fallback_to_bridge:
+                    # Bridge wurde genutzt – direkt ist gescheitert
+                    #   Nur Info (kein Warn), weil Test erfolgreich
+                    _logger.info(
+                        "🎙️ Test: Direktes ALSA für '%s' fehlgeschlagen – "
+                        "Bridge '%s' verwendet (funktioniert).",
+                        _dname[:30], _used["label"],
+                    )
+                    _mismatch = f"(via {_used['label']})"
+                else:
+                    # Direktes ALSA funktioniert – super
+                    _logger.info(
+                        "🎙️ Test: Direktes ALSA für '%s' OK – kein Fallback nötig",
+                        _dname[:30],
+                    )
+
+                if _dbfs > -6.0:
+                    _grade = "🔴 ÜBERSTEUERT"
+                elif _dbfs > -30.0:
+                    _grade = "🟢 OPTIMAL"
+                elif _dbfs > -45.0:
+                    _grade = "🟡 OK"
+                elif _dbfs > -55.0:
+                    _grade = "🟠 LEISE"
+                else:
+                    _grade = "⚫ STUMM/MUTE"
+
+                _logger.error(
+                    "🎙️ Test-Ergebnis: %s | dBFS=%.1f | RMS=%.1f | Used=%s",
+                    _grade, _dbfs, _rms, _used["label"],
+                )
+
+                def _show_result():
+                    _th = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+                    _lbl = getattr(self, "_mic_load_label", None)
+                    if _lbl is not None:
+                        try:
+                            _lbl.config(
+                                text=f"🎙️ {_grade} | {_dbfs:+.0f} dB",
+                                fg=_th.SUCCESS if _dbfs > -30 else _th.WARNING,
+                            )
+                        except Exception:
+                            pass
+                    _msg = f"🎙️ Test: {_grade} | dBFS={_dbfs:+.1f}"
+                    if _mismatch:
+                        _msg += f" | {_mismatch[:80]}"
+                    _safe_status(
+                        _msg,
+                        "success" if _dbfs > -30 else "warning",
+                    )
+
+                try:
+                    _safe = getattr(self, "_safe_after", None)
+                    if callable(_safe):
+                        _safe(0, _show_result)
+                    else:
+                        _show_result()
+                except Exception:
+                    pass
+
+            except ImportError:
+                _logger.error("🎙️ Test: sounddevice nicht verfügbar")
+                _safe_status("❌ sounddevice nicht verfügbar", "error")
+            except Exception as e:
+                _logger.error("🎙️ Test: Fehler: %s", e, exc_info=True)
+                _safe_status(f"❌ Test fehlgeschlagen: {e}", "error")
+            finally:
+                # [FIX-v55c] Test-Flag zurücksetzen (auch bei Exception)
+                self._mic_test_active = False
+
+        threading.Thread(
+            target=_worker,
+            name="DW-MicTest",
+            daemon=True,
+        ).start()
+
+    def _safe_mic_status(self, text, level="info"):
+        """[FIX-v54] Sichere Status-Methode für Mikrofon-Nachrichten.
+
+        Fallback-Chain: _set_status → status_label → _show_status → Log.
+        """
+        import logging
+        _logger = logging.getLogger("dragon")
+        try:
+            fn = getattr(self, "_set_status", None)
+            if callable(fn):
+                try:
+                    fn(text, level)
+                    return
+                except TypeError:
+                    fn(text)
+                    return
+        except Exception:
+            pass
+        try:
+            lbl = getattr(self, "status_label", None)
+            if lbl is not None and lbl.winfo_exists():
+                lbl.config(text=text)
+                return
+        except Exception:
+            pass
+        try:
+            fn2 = getattr(self, "_show_status", None)
+            if callable(fn2):
+                fn2(text)
+                return
+        except Exception:
+            pass
+        _logger.info("Status: %s", text)
+
+    def _preflight_microphone_check(self) -> tuple[bool, list[str]]:
+        """[FIX-v55] Pre-Flight-Check vor MicLive-Start.
+
+        Prüft in 5 Punkten, ob die Mikrofon-Aufnahme starten kann:
+          1. Gerät in Combobox ausgewählt
+          2. AudioProcessor initialisiert
+          3. Transcription-Engine vorhanden
+          4. Whisper-Modell geladen + funktional
+          5. Mikrofon nicht bereits aktiv (kein Doppel-Start)
+
+        Returns:
+            (ok, issues) – ok=True wenn alle Checks bestanden,
+            issues=Liste von Klartext-Meldungen bei Problemen.
+        """
+        import logging
+        _logger = logging.getLogger("dragon")
+        _issues = []
+
+        # 1. Geräteauswahl
+        _dev = self._get_selected_mic_device()
+        if _dev is None:
+            _issues.append(
+                "Kein Mikrofon in der Combobox ausgewählt – "
+                "bitte ein Gerät wählen"
+            )
+
+        # 2. AudioProcessor
+        _ap = getattr(self, "audio_processor", None)
+        if _ap is None:
+            _issues.append(
+                "AudioProcessor nicht initialisiert – "
+                "bitte Skript neu starten"
+            )
+            return (False, _issues)
+
+        # 3. Transcription-Engine
+        _te = getattr(_ap, "transcription_engine", None)
+        if _te is None:
+            _te = getattr(_ap, "_transcription_engine", None)
+        if _te is None:
+            _issues.append(
+                "Whisper-Engine nicht geladen – "
+                "bitte im Hauptfenster ein Modell auswählen"
+            )
+        else:
+            # 4. Modell funktional?
+            # [FIX-v55b] NUR WARNUNG, KEIN BLOCK.
+            #   Grund: Beim ersten MicLive-Start ist noch kein Modell
+            #   geladen. Das Laden passiert erst IN start_microphone_processing
+            #   (FIX-v41/v51). Pre-Flight-Block würde den Load-Flow verhindern.
+            try:
+                _is_func = (
+                    _te.is_functional()
+                    if hasattr(_te, "is_functional")
+                    else True
+                )
+                if not _is_func:
+                    _logger.warning(
+                        "🎤 Pre-Flight: Whisper-Modell aktuell nicht funktional – "
+                        "wird beim Stream-Start geladen (start_microphone_processing)"
+                    )
+                    # NICHT zu _issues hinzufügen!
+            except Exception as _e:
+                _logger.debug("[PREFLIGHT] is_functional-Prüfung: %s", _e)
+
+        # 5. Nicht bereits aktiv
+        if getattr(_ap, "_mic_active", False):
+            _issues.append(
+                "Mikrofon-Aufnahme läuft bereits – "
+                "bitte zuerst stoppen (MicLive-Button)"
+            )
+
+        # 6. Mute-Verdacht
+        # [FIX-v55b] NUR WARNUNG, KEIN BLOCK.
+        #   Grund: Ein alter dBFS-Wert aus einer früheren Session (z. B.
+        #   als das Mic noch gemutet war) darf den Neustart nicht blockieren.
+        #   Der VU-CB-Handler warnt dann WÄHREND des Streams, wenn es
+        #   wirklich noch stumm ist.
+        _last_dbfs = getattr(_ap, "_mic_level_dbfs", None)
+        if _last_dbfs is not None and _last_dbfs < -55.0:
+            _logger.warning(
+                "🎤 Pre-Flight: Letzter dBFS-Wert niedrig (%.0f) – "
+                "könnte stumm sein. Prüfe Mute-Taster / Linux-Mute. "
+                "Der VU-CB-Handler warnt dann während des Streams.",
+                _last_dbfs,
+            )
+            # NICHT zu _issues hinzufügen!
+
+        return (len(_issues) == 0, _issues)
+
+    def _on_mic_live_toggle(self):
+        """Startet/stoppt die Mikrofon-Aufnahme (Toggle)."""
+        import logging
+        _logger = logging.getLogger("dragon")
+        theme = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+
+        def _set_status(text, stype="info"):
+            try:
+                _set_fn = getattr(self, "_set_status", None)
+                if callable(_set_fn):
+                    _set_fn(text, stype)
+                    return
+            except Exception:
+                pass
+            try:
+                lbl = getattr(self, "status_label", None)
+                if lbl is not None and hasattr(lbl, "config"):
+                    lbl.config(text=text)
+            except Exception:
+                pass
+
+        ap = getattr(self, "audio_processor", None)
+        if ap is None:
+            _set_status("❌ AudioProcessor nicht verfügbar", "error")
+            return
+
+        if not getattr(self, "_mic_active", False):
+            # ── Start ────────────────────────────────────────────────
+            # [FIX-v55] Pre-Flight Check
+            _pf_ok, _pf_issues = self._preflight_microphone_check()
+            if not _pf_ok:
+                _logger.warning(
+                    "🎤 MicLive-Start abgebrochen – Pre-Flight fehlgeschlagen"
+                )
+                _msg = "⚠️ MicLive-Start nicht möglich: " + " | ".join(_pf_issues)
+                _set_status(_msg[:200], "warning")
+                for _issue in _pf_issues:
+                    _logger.error("🎤 Pre-Flight: %s", _issue)
+                return
+            # [FIX-v55c] Flags zurücksetzen für neuen Stream
+            self._mic_mute_warned = False
+            self._mic_loudness_warned = False
+            self._mic_test_active = False
+
+            _logger.info("🎤 Pre-Flight OK – starte Mikrofon-Aufnahme")
+
+            # Prüfen: kein URL-Stream aktiv
+            try:
+                ap_state = getattr(ap, "_state", None)
+                state_name = getattr(ap_state, "name", str(ap_state)) if ap_state is not None else "UNKNOWN"
+            except Exception:
+                state_name = "UNKNOWN"
+
+            if state_name not in ("IDLE", "ERROR"):
+                _set_status(
+                    "⚠️ Bitte zuerst den URL-Stream stoppen (State: %s)" % state_name,
+                    "warning",
+                )
+                return
+
+            device_idx = self._get_selected_mic_device()
+            _logger.info("🎤 MicLive-Start: device_idx=%s", device_idx)
+
+            success = False
+            try:
+                success = ap.start_microphone_processing(device_idx)
+            except Exception as e:
+                _logger.error("🎤 start_microphone_processing: %s", e, exc_info=True)
+
+            if success:
+                self._mic_active = True
+                btn = getattr(self, "mic_live_btn", None)
+                if btn is not None:
+                    try:
+                        btn.config(
+                            text="⏹ MicLive",
+                            bg=theme.ERROR,
+                            activebackground=theme.ERROR,
+                        )
+                    except Exception:
+                        pass
+                lbl = getattr(self, "_mic_status_label", None)
+                if lbl is not None:
+                    try:
+                        lbl.config(text="🎤 Aufnahme läuft...", fg=theme.SUCCESS)
+                    except Exception:
+                        pass
+                _set_status("🎤 Mikrofon-Aufnahme läuft", "success")
+            else:
+                _set_status(
+                    "❌ Mikrofon-Aufnahme konnte nicht gestartet werden",
+                    "error",
+                )
+        else:
+            # ── Stop ─────────────────────────────────────────────────
+            _logger.info("🎤 MicLive-Stop")
+            success = False
+            try:
+                success = ap.stop_microphone_processing()
+            except Exception as e:
+                _logger.error("🎤 stop_microphone_processing: %s", e, exc_info=True)
+
+            if success:
+                self._mic_active = False
+                btn = getattr(self, "mic_live_btn", None)
+                if btn is not None:
+                    try:
+                        btn.config(
+                            text="🎤 MicLive",
+                            bg=theme.BG_TERTIARY,
+                            activebackground=theme.DRAGON_GREEN_LIGHT,
+                        )
+                    except Exception:
+                        pass
+                lbl = getattr(self, "_mic_status_label", None)
+                if lbl is not None:
+                    try:
+                        lbl.config(text="⏹ Gestoppt", fg=theme.TEXT_SECONDARY)
+                    except Exception:
+                        pass
+                _set_status("⏹ Mikrofon-Aufnahme gestoppt", "info")
+
+                # [FIX-v51] Status-Label: "Bereit" wenn _mic_ready, sonst "⏳ Lädt..."
+                _ll50 = getattr(self, "_mic_load_label", None)
+                if _ll50 is not None:
+                    try:
+                        _ready51 = getattr(self, "_mic_ready", False)
+                        if _ready51:
+                            _ll50.config(text="Bereit", fg=theme.TEXT_SECONDARY)
+                        else:
+                            _ll50.config(text="⏳ Lädt...", fg=theme.WARNING)
+                    except Exception:
+                        pass
+                if getattr(self, "_mic_vu_canvas", None) is not None:
+                    try:
+                        self._mic_vu_canvas.coords(
+                            self._mic_vu_bar, 0, 0, 0, 14
+                        )
+                    except Exception:
+                        pass
+                if getattr(self, "_mic_vu_label", None) is not None:
+                    try:
+                        self._mic_vu_label.config(
+                            text="-∞ dB", fg=theme.TEXT_SECONDARY
+                        )
+                    except Exception:
+                        pass
+
+    # ══════════════════════════════════════════════════════════════════
+    # ENDE MIKROFON-GUI
+    # ══════════════════════════════════════════════════════════════════
+
+    def _update_mic_vu_state(self, dbfs: float, chunks: int, active: bool) -> None:
+        """[FIX-v50] Aktualisiert VU-Meter + Status-Label (Single-Update).
+
+        Wird per _safe_after(0, ...) aus dem Mikrofon-Callback aufgerufen –
+        alle 100ms. Kein Loop, damit Exceptions nicht die Anzeige einfrieren.
+
+        Args:
+            dbfs: Aktueller Pegel in dBFS (-100 bis 0).
+            chunks: Anzahl bisher verarbeiteter Chunks.
+            active: True wenn Mikrofon-Aufnahme läuft.
+        """
+        import logging
+        _logger = logging.getLogger("dragon")
+        try:
+            _theme = getattr(self, "current_theme", None) or CURRENT_THEME or DarkTheme()
+
+            # ── Farb-Logik ──────────────────────────────────────────
+            if dbfs > -6.0:
+                _color = _theme.ERROR  # rot – Übersteuerung
+            elif dbfs > -30.0:
+                _color = _theme.SUCCESS  # grün – optimal
+            else:
+                _color = _theme.TEXT_SECONDARY  # grau – zu leise
+
+            # ── VU-Meter (Rechteck) ─────────────────────────────────
+            if getattr(self, "_mic_vu_canvas", None) is not None:
+                try:
+                    if dbfs <= -60.0:
+                        _width = 0
+                    elif dbfs >= 0.0:
+                        _width = 120
+                    else:
+                        _width = int((dbfs + 60.0) / 60.0 * 120.0)
+                    self._mic_vu_canvas.coords(
+                        self._mic_vu_bar, 0, 0, _width, 14
+                    )
+                    self._mic_vu_canvas.itemconfig(self._mic_vu_bar, fill=_color)
+                except Exception:
+                    pass
+
+            # ── dB-Label ────────────────────────────────────────────
+            if getattr(self, "_mic_vu_label", None) is not None:
+                try:
+                    if dbfs <= -60.0:
+                        _txt = "-∞ dB"
+                    else:
+                        _txt = f"{dbfs:+.0f} dB"
+                    self._mic_vu_label.config(
+                        text=_txt,
+                        fg=_color if dbfs > -6 else _theme.TEXT_SECONDARY,
+                    )
+                except Exception:
+                    pass
+
+            # ── Status-Label (5 Zustände mit _mic_ready) ────────────
+            if getattr(self, "_mic_load_label", None) is not None:
+                try:
+                    _ll = self._mic_load_label
+                    _ready51 = getattr(self, "_mic_ready", False)
+
+                    if not _ready51:
+                        # Noch nicht bereit → "⏳ Lädt..."
+                        _ll.config(text="⏳ Lädt...", fg=_theme.WARNING)
+                    elif not active:
+                        # Mikrofon gestoppt + bereit
+                        _ll.config(text="Bereit", fg=_theme.TEXT_SECONDARY)
+                    elif chunks == 0:
+                        # Aufnahme läuft, aber noch keine Chunks
+                        _ll.config(text="⏳ Lädt...", fg=_theme.WARNING)
+                    elif dbfs > -50.0:
+                        # Chunks kommen + Pegel ok
+                        _ll.config(text="🎤 Aktiv", fg=_theme.SUCCESS)
+                    else:
+                        # Chunks kommen, aber sehr leise
+                        _ll.config(text="🔇 Leise", fg=_theme.WARNING)
+                except Exception:
+                    pass
+        except Exception as _e:
+            _logger.debug("VU-State-Update: %s", _e)
+
     def _init_signal_and_timers(self) -> None:
         """Registriert Signal‑Handler, Tastenkürzel und startet periodische Timer."""
         if hasattr(self, "_register_signal_handlers"):
@@ -114397,9 +116788,24 @@ class DragonWhispererGUI:
         threading.Thread(target=_load, daemon=True, name="ModelListLoader").start()
 
     def _update_model_combo(self, models: list[str]) -> None:
-        """Aktualisiert die Modell‑ComboBox im Hauptthread."""
+        """Aktualisiert die Modell‑ComboBox im Hauptthread.
+
+        ▼ FIX: Wenn das Display-System aktiv ist (_model_display_var existiert),
+        nutzen wir get_model_display_entries() statt der rohen Model-Namen.
+        Sonst würden die 6 Kategorien durch eine alphabetische Liste ersetzt.
+        """
         try:
             if hasattr(self, "model_combo") and self.model_combo is not None:
+                if hasattr(self, "_model_display_var"):
+                    # Display-System aktiv — Kategorien beibehalten
+                    _display_values, _ = get_model_display_entries()
+                    self.model_combo["values"] = _display_values
+                    logger.debug(
+                        "Modell-ComboBox mit Kategorien aktualisiert: %d Werte",
+                        len(_display_values),
+                    )
+                    return
+                # Klassischer Pfad (falls Display-System nicht aktiv)
                 self.model_combo["values"] = models
                 current = self.model_var.get()
                 if current not in models and models:
@@ -121074,8 +123480,60 @@ class DragonWhispererGUI:
                 except Exception as _live_exc:
                     _log_warning(f"Synchroner Live-Check fehlgeschlagen: {_live_exc}")
 
+            # ▼▼▼ NEU (Twitch-Live-Erkennung) – Quelle: S15/Bug U ▼▼▼
+            if not is_live and is_twitch:
+                try:
+                    import subprocess as _tw_sub
+
+                    _tw_proc = _tw_sub.run(
+                        ["yt-dlp", "--print", "live_status", url],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    if _tw_proc.returncode == 0:
+                        _tw_status = (_tw_proc.stdout or "").strip().lower()
+                        if _tw_status == "is_live":
+                            is_live = True
+                            _source = "yt-dlp print live_status (is_live)"
+                        elif _tw_status in ("not_live", "was_live", "post_live"):
+                            _source = f"yt-dlp print live_status ({_tw_status})"
+                        _log_step(
+                            "VALIDATE",
+                            f"Twitch live_status: {_tw_status!r}",
+                        )
+                except Exception as _tw_exc:
+                    _log_warning(f"Twitch Live-Check fehlgeschlagen: {_tw_exc}")
+            # ▲▲▲ ENDE Twitch-Live-Erkennung ▲▲▲
+
+            # [FIX-v36] TikTok-Live-Erkennung
+            #   TikTok-Seiten-URLs (tiktok.com/@user/live) enthalten /live,
+            #   aber die extrahierte HLS-URL (tiktokcdn.com) NICHT.
+            #   Beide sollen als live erkannt werden.
+            if not is_live and (
+                "tiktok.com" in url.lower()
+                or "tiktokcdn" in url.lower()
+                or "tiktokv.com" in url.lower()
+            ):
+                is_live = True
+                _source = "tiktok-erkennung"
+                _log_step(
+                    "VALIDATE",
+                    f"TikTok-Live erkannt via URL: {url[:80]}",
+                )
+            # ▲▲▲ ENDE TikTok-Live-Erkennung ▲▲▲
+
+            # ── Fallback: URL-Heuristik ──────────────────────────────────────
             if not is_live:
-                is_live = "/live" in url or "live=1" in url
+                # ttvnw.net = Twitch-HLS-CDN → nur bei aktiven Live-Streams
+                # liefert yt-dlp -g eine solche URL. Also: wenn die URL von dort
+                # kommt, ist der Stream definitiv live.
+                is_live = (
+                    "/live" in url
+                    or "live=1" in url
+                    or "ttvnw.net" in url.lower()
+                )
                 _source = "url_heuristik"
         else:
             _source = "parameter"
@@ -121096,15 +123554,15 @@ class DragonWhispererGUI:
         #   im Sinne des Direct-Modus — die Playlist wächst kontinuierlich
         #   und muss vom Reader nachgeladen werden. Direct-Modus liest sie
         #   einmalig → Stream stirbt nach ~2 min. Pipe-Modus behebt das.
-        if is_twitch and is_direct_url:
-            _log_warning(
-                "Twitch-HLS als direkte Audio-URL übergeben – erzwinge Pipe-Modus"
-            )
-            is_direct_url = False
-            _log_step(
-                "FALLBACK",
-                "✅ Twitch: is_direct_url auf False gesetzt (Pipe-Modus)",
-            )
+#        if is_twitch and is_direct_url:
+#            _log_warning(
+#                "Twitch-HLS als direkte Audio-URL übergeben – erzwinge Pipe-Modus"
+#            )
+#            is_direct_url = False
+#            _log_step(
+#                "FALLBACK",
+#                "✅ Twitch: is_direct_url auf False gesetzt (Pipe-Modus)",
+#            )
 
         ap = getattr(self, "audio_processor", None)
         if ap is None:
@@ -121440,9 +123898,125 @@ class DragonWhispererGUI:
         success = False
         final_error = None
         used_mode = "direct" if is_direct_url else "pipe"
+        # [FIX-v19] original_url intelligent aus übergeordneten Quellen
+        #   Wenn url eine HLS-URL ist (ttvnw.net, .m3u8, googlevideo),
+        #   suche die originale Seiten-URL in diversen Attributen.
+        _orig_url_v19 = url
+        _vl_v19 = url.lower()
+        # [FIX-v23] self._original_stream_url DIREKT prüfen
+        #   (Die Schleife weiter unten durchsucht alte Attribute;
+        #   _original_stream_url fehlt in der Liste – direkt prüfen
+        #   ist sicherer und schneller.)
+        try:
+            _local_orig_v23 = getattr(self, "_original_stream_url", None)
+            if (
+                _local_orig_v23
+                and isinstance(_local_orig_v23, str)
+                and _local_orig_v23 != url
+                and "ttvnw.net" not in _local_orig_v23.lower()
+                and ".m3u8" not in _local_orig_v23.lower()
+            ):
+                _orig_url_v19 = _local_orig_v23
+                # [FIX-v34] FIX-v23-Log: ERROR → DEBUG
+                logger.debug(
+                    f"[START-AP][FIX-v23] original_url direkt aus "
+                    f"self._original_stream_url: "
+                    f"{_local_orig_v23[:80]}"
+                )
+        except Exception as _e23:
+            pass
+        # [FIX-v22] Diagnose + globaler Fallback
+        try:
+            _log_v22 = __import__("logging").getLogger("dragon")
+            _global_orig = globals().get("_DW_LAST_ORIGINAL_URL")
+            _local_orig = getattr(self, "_original_stream_url", None)
+            # [FIX-v34] FIX-v22-Diagnose: ERROR → DEBUG
+            _log_v22.debug(
+                f"[START-AP][FIX-v22] Diagnose: "
+                f"id(self)={id(self)}, "
+                f"self._original_stream_url={_local_orig!r}, "
+                f"globals._DW_LAST_ORIGINAL_URL={_global_orig!r}"
+            )
+            # Fallback: global nutzen, wenn lokal fehlt
+            if (
+                not _local_orig
+                and _global_orig
+                and isinstance(_global_orig, str)
+                and _global_orig != url
+                and "ttvnw.net" not in _global_orig.lower()
+                and ".m3u8" not in _global_orig.lower()
+            ):
+                self._original_stream_url = _global_orig
+                _log_v22.error(
+                    f"[START-AP][FIX-v22] self._original_stream_url "
+                    f"aus globals gesetzt: {_global_orig[:80]}"
+                )
+        except Exception as _e22:
+            pass
+        # [FIX-v22] ENDE
+
+        if (
+            "ttvnw.net" in _vl_v19
+            or ".m3u8" in _vl_v19
+            or "googlevideo.com" in _vl_v19
+        ):
+            # Suche in diversen Attributen
+            for _attr_v19 in (
+                "_original_twitch_url",
+                "_original_source_url",
+                "_current_url",
+                "_original_url",
+                "current_url",
+                "_source_url",
+                "_input_url",
+            ):
+                _cand_v19 = getattr(self, _attr_v19, None)
+                if (
+                    _cand_v19
+                    and isinstance(_cand_v19, str)
+                    and _cand_v19 != url
+                    and "ttvnw.net" not in _cand_v19.lower()
+                    and ".m3u8" not in _cand_v19.lower()
+                ):
+                    _orig_url_v19 = _cand_v19
+                    logger.error(
+                        f"[START-AP][FIX-v19] original_url aus " 
+                        f"self.{_attr_v19}: {_cand_v19[:80]}"
+                    )
+                    break
+            # Prüfe current_stream_info
+            if _orig_url_v19 == url:
+                _si_v19 = getattr(self, "current_stream_info", None)
+                if _si_v19 is not None:
+                    for _si_attr in ("url", "original_url", "webpage_url", "channel_url"):
+                        _si_cand = getattr(_si_v19, _si_attr, None)
+                        if (
+                            _si_cand
+                            and isinstance(_si_cand, str)
+                            and "ttvnw.net" not in _si_cand.lower()
+                            and ".m3u8" not in _si_cand.lower()
+                        ):
+                            _orig_url_v19 = _si_cand
+                            logger.error(
+                                f"[START-AP][FIX-v19] original_url aus "
+                                f"current_stream_info.{_si_attr}: {_si_cand[:80]}"
+                            )
+                            break
+            if _orig_url_v19 == url:
+                logger.error(
+                    f"[START-AP][FIX-v19] ⚠️ Keine Original-URL gefunden – "
+                    f"verwende HLS-URL als Fallback"
+                )
+        else:
+            logger.error(
+                f"[START-AP][FIX-v19] URL ist keine HLS-URL – "
+                f"original_url = url: {url[:80]}"
+            )
+        # [FIX-v19] ENDE
+
         extra_params = {
             "output_queue": getattr(self, "_audio_queue", None),
-            "original_url": url,
+            "original_url": _orig_url_v19,
             "is_live": is_live,
         }
 
@@ -121517,6 +124091,57 @@ class DragonWhispererGUI:
                 )
         except Exception as _pref_exc:
             _log_warning(f"  ⚠️ Nutzer-Präferenz-Übergabe fehlgeschlagen: {_pref_exc}")
+
+        # ▼▼▼ NEU (Bug 2a): FFmpegManager bekommt AudioProcessor-Referenz ▼▼▼
+        #   register_process im FFmpegManager sucht ap über vier Fallbacks
+        #   (self.audio_processor, self._audio_processor, ctx.audio_processor,
+        #   root.audio_processor) und findet keinen – ap bleibt None → Queue
+        #   wird nicht mit AudioProcessor verbunden → Reader-Thread stirbt
+        #   nach 5 s Heartbeat-Timeout ("Queue-verbunden: ❌", "Reader tot").
+        #   Wir injizieren die Referenz direkt, bevor start_processing →
+        #   register_process aufgerufen wird.
+        try:
+            _fm = getattr(self, "ffmpeg_manager", None)
+            if _fm is None:
+                _fm = getattr(self, "_ffmpeg_manager", None)
+            if _fm is not None:
+                _existing = getattr(_fm, "audio_processor", None)
+                if _existing is None:
+                    _fm.audio_processor = ap
+                    _fm._audio_processor = ap
+                    _log_info(
+                        f"🔧 FFmpegManager: audio_processor injiziert "
+                        f"(ID: {id(ap)})"
+                    )
+                elif _existing is not ap:
+                    _log_warning(
+                        f"⚠️ FFmpegManager.audio_processor zeigt auf "
+                        f"{id(_existing)}, gewünscht {id(ap)} – überschreibe"
+                    )
+                    _fm.audio_processor = ap
+                    _fm._audio_processor = ap
+                else:
+                    _log_step(
+                        "DIAG",
+                        f"✅ FFmpegManager hat bereits korrekte ap-Referenz "
+                        f"(ID: {id(ap)})"
+                    )
+            else:
+                _log_warning(
+                    "⚠️ Kein ffmpeg_manager gefunden – Injektion übersprungen"
+                )
+        except Exception as _inj_exc:
+            _log_warning(
+                f"FFmpegManager-Injektion fehlgeschlagen: {_inj_exc}"
+            )
+        # ▲▲▲ ENDE FFmpegManager-Injektion ▲▲▲
+
+        # [FIX-v36] DIAG-1 auf INFO (sichtbar für Diagnose)
+        logger.info(
+            f"[DIAG-1] Rufe ap.start_processing: "
+            f"is_direct_url={is_direct_url}, is_live={is_live}, "
+            f"url={url[:80]}"
+        )
 
         try:
             success = ap.start_processing(
@@ -121680,9 +124305,15 @@ class DragonWhispererGUI:
 
         return False, final_error or error_msg
 
-    def _get_direct_audio_url_fallback(self, url: str, timeout: int = 45) -> str | None:
+    def _get_direct_audio_url_fallback(self, url: str, timeout: int = 120) -> str | None:
         """Holt die direkte Audio-URL mit yt-dlp -g (Fallback, falls
         StreamInfoExtractor keine extract_audio_url hat).
+
+        Timeout: 120s (vorher 45s – TikTok braucht länger).
+        TikTok-Captcha-Umgehung: --cookies-from-browser firefox +
+        --impersonate chrome. Zwei-Pass-Logik:
+          Pass 1: schnell ohne Cookies (für YouTube/Twitch)
+          Pass 2: mit Cookies + Impersonate (für TikTok/Instagram/etc.)
         """
         import subprocess
 
@@ -121695,37 +124326,103 @@ class DragonWhispererGUI:
             )
             return url
 
-        try:
-            logger.debug(f"[AUDIO] 🔍 yt-dlp -g Fallback für {url[:50]}...")
-            cmd = ["yt-dlp", "-f", "bestaudio", "-g", url]
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                check=False,
+        is_tiktok = "tiktok.com" in url.lower()
+        is_twitch = (
+            "twitch.tv" in url.lower() or "ttvnw.net" in url.lower()
+        )
+        is_youtube = (
+            "youtube.com" in url.lower() or "youtu.be" in url.lower()
+        )
+        # Format-Selektor: bestaudio/best fällt auf Video+Audio zurück,
+        # wenn kein reiner Audio-Stream existiert (z. B. TikTok).
+        format_selector = "bestaudio/best"
+
+        def _run_ytdlp(with_cookies: bool, with_impersonate: bool) -> tuple[int, str, str]:
+            """Führt yt-dlp -g aus und liefert (rc, stdout, stderr)."""
+            cmd = ["yt-dlp", "-f", format_selector, "-g"]
+
+            if with_cookies:
+                browser = getattr(self, "_cookies_browser", "firefox")
+                if (
+                    hasattr(self, "settings")
+                    and self.settings is not None
+                    and hasattr(self.settings, "cookies_browser")
+                ):
+                    browser = self.settings.cookies_browser
+                cmd.extend(["--cookies-from-browser", browser])
+
+            if with_impersonate:
+                # Impersonation (curl_cffi) für TikTok/Instagram – umgeht
+                # TLS-Fingerprint-Blockaden. Für YouTube harmlos.
+                cmd.extend(["--impersonate", "chrome"])
+
+            cmd.append(url)
+
+            logger.debug(f"[AUDIO] 🔍 yt-dlp cmd: {' '.join(cmd[:-1])} <url>")
+
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    check=False,
+                )
+                return proc.returncode, proc.stdout, proc.stderr
+            except subprocess.TimeoutExpired:
+                return -1, "", f"Timeout nach {timeout}s"
+            except Exception as e:
+                return -2, "", f"Exception: {e}"
+
+        # ── Pass 1: ohne Cookies (schnell, für YouTube/Twitch) ────────────
+        rc, stdout, stderr = _run_ytdlp(
+            with_cookies=False,
+            with_impersonate=is_tiktok,
+        )
+
+        if rc == 0:
+            audio_url = stdout.strip().split("\n")[0].strip()
+            if audio_url and audio_url.startswith(("http", "https")):
+                logger.debug(
+                    f"[AUDIO] ✅ yt-dlp -g erfolgreich (Pass 1, ohne Cookies): "
+                    f"{audio_url[:60]}...",
+                )
+                return audio_url
+
+        logger.debug(
+            f"[AUDIO] ⚠️ Pass 1 ohne Cookies fehlgeschlagen (rc={rc}) – "
+            f"versuche Pass 2 mit Cookies+Impersonate",
+        )
+
+        # ── Pass 2: mit Cookies + Impersonate ──────────────────────────────
+        rc2, stdout2, stderr2 = _run_ytdlp(
+            with_cookies=True,
+            with_impersonate=True,
+        )
+
+        if rc2 == 0:
+            audio_url = stdout2.strip().split("\n")[0].strip()
+            if audio_url and audio_url.startswith(("http", "https")):
+                logger.debug(
+                    f"[AUDIO] ✅ yt-dlp -g erfolgreich (Pass 2, mit Cookies): "
+                    f"{audio_url[:60]}...",
+                )
+                return audio_url
+
+        # ── Diagnose: warum beide Passes fehlgeschlagen sind ───────────────
+        if rc == -1 or rc2 == -1:
+            logger.warning(
+                f"[AUDIO] ⚠️ yt-dlp -g Timeout nach {timeout}s "
+                f"(Pass1 rc={rc}, Pass2 rc={rc2})",
             )
-            if result.returncode == 0:
-                audio_url = result.stdout.strip()
-                if audio_url and audio_url.startswith(("http", "https")):
-                    logger.debug(
-                        f"[AUDIO] ✅ yt-dlp -g erfolgreich: {audio_url[:60]}...",
-                    )
-                    return audio_url
-                logger.warning(
-                    f"[AUDIO] ⚠️ yt-dlp -g lieferte keine gültige URL: {audio_url}",
-                )
-            else:
-                logger.warning(
-                    f"[AUDIO] ⚠️ yt-dlp -g fehlgeschlagen (code {result.returncode})",
-                )
-            return None
-        except subprocess.TimeoutExpired:
-            logger.warning(f"[AUDIO] ⚠️ yt-dlp -g Timeout nach {timeout}s")
-            return None
-        except Exception as e:
-            logger.warning(f"[AUDIO] ⚠️ yt-dlp -g Exception: {e}")
-            return None
+        else:
+            err_snippet = (stderr2 or stderr or "unbekannter Fehler").strip()[:200]
+            logger.warning(
+                f"[AUDIO] ⚠️ yt-dlp -g fehlgeschlagen "
+                f"(Pass1 rc={rc}, Pass2 rc={rc2}): {err_snippet}",
+            )
+
+        return None
 
     def _run_audio_processor_with_cleanup(
         self,
@@ -121744,6 +124441,26 @@ class DragonWhispererGUI:
 
         logger = logging.getLogger("dragon")
         debug_level = getattr(self, "debug_level", 0)
+
+        logger.error(
+            f"[DIAG-RUN-AP] _run_audio_processor_with_cleanup AUFGERUFEN: "
+            f"url={url[:80]!r}, model_name={model_name!r}"
+        )
+
+        # [FIX-v20] Original-URL VOR Auflösung speichern
+        self._original_stream_url = url
+        # [FIX-v22] Global speichern – falls _start_audio_processor_with_url
+        #   auf einer anderen Instanz/Klasse läuft, kommt sie so trotzdem dran.
+        globals()["_DW_LAST_ORIGINAL_URL"] = url
+        try:
+            import logging as _log_v22
+            # [FIX-v34] FIX-v22-Log: ERROR → DEBUG
+            _log_v22.getLogger("dragon").debug(
+                f"[START-AP][FIX-v22] Original-URL gesetzt: "
+                f"id(self)={id(self)}, url={url[:80]!r}"
+            )
+        except Exception:
+            pass
 
         if not hasattr(self, "_ap_run_stats"):
             self._ap_run_stats = {
@@ -122798,6 +125515,62 @@ class DragonWhispererGUI:
                 f"result type={_input_type}, "
                 f"thread={threading.current_thread().name}",
             )
+
+        # ▼ NEU — Idempotenz-Schutz v2
+        # Hash aus (orig, trans, tgt, start, end) — zeitlich unterschiedliche
+        # Segmente gelten NICHT als Duplikat. Nur echte Doppel-Trigger
+        # innerhalb 100ms werden unterdrückt.
+        with contextlib.suppress(Exception):
+            _orig = ""
+            _trans = ""
+            _tgt = ""
+            _start_v = None
+            _end_v = None
+            if result is not None:
+                if hasattr(result, "original"):
+                    _orig = str(getattr(result, "original", "") or "")
+                elif isinstance(result, dict):
+                    _orig = str(result.get("original", "") or "")
+                if hasattr(result, "translated"):
+                    _trans = str(getattr(result, "translated", "") or "")
+                elif isinstance(result, dict):
+                    _trans = str(result.get("translated", "") or "")
+                if hasattr(result, "target_lang"):
+                    _tgt = str(getattr(result, "target_lang", "") or "")
+                if hasattr(result, "start"):
+                    _start_v = getattr(result, "start", None)
+                if hasattr(result, "end"):
+                    _end_v = getattr(result, "end", None)
+
+            _dedup_hash = hash((_orig, _trans, _tgt, _start_v, _end_v))
+            _now_s = time.time()
+            _recent = getattr(self, "_recent_translation_hashes", None)
+            if _recent is None:
+                _recent = {}
+                self._recent_translation_hashes = _recent
+            _skip_count = getattr(self, "_translation_idempotenz_skips", 0)
+
+            _last = _recent.get(_dedup_hash, 0.0)
+            if _now_s - _last < 0.1:
+                self._translation_idempotenz_skips = _skip_count + 1
+                if getattr(self, "debug_level", 0) >= 3:
+                    logger.debug(
+                        "[%s] Idempotenz-Skip #%d: Duplikat innerhalb 100ms "
+                        "(orig_len=%d, trans_len=%d, start=%s, end=%s)",
+                        call_id,
+                        _skip_count + 1,
+                        len(_orig),
+                        len(_trans),
+                        _start_v,
+                        _end_v,
+                    )
+                return
+            _recent[_dedup_hash] = _now_s
+
+            if len(_recent) > 100:
+                self._recent_translation_hashes = {
+                    k: v for k, v in _recent.items() if _now_s - v < 5.0
+                }
 
         try:
             _ai_out_len = 0
@@ -125562,6 +128335,34 @@ class DragonWhispererGUI:
                 model_var.set(current_model)
                 return
 
+            # ▼ NEU — Bestätigung vor Fine-Tune-Download
+            if "/" in canonical and not self._is_fine_tune_cached(canonical):
+                _confirmed = DarkMessageBox.askyesno(
+                    "Fine-Tune herunterladen?",
+                    (
+                        f"Das Modell '{canonical}' ist ein Community-Fine-Tune.\n"
+                        f"Beim ersten Laden wird es aus dem Internet "
+                        f"heruntergeladen (typisch 1-3 GB).\n\n"
+                        f"Jetzt herunterladen und laden?"
+                    ),
+                    parent=root,
+                )
+                if not _confirmed:
+                    logger.info(
+                        "User hat Download von %s abgelehnt", canonical,
+                    )
+                    model_var.set(current_model)
+                    if (
+                        hasattr(self, "_model_display_var")
+                        and hasattr(self, "_model_id_to_display")
+                    ):
+                        _prev_display = self._model_id_to_display.get(
+                            current_model, current_model,
+                        )
+                        self._model_display_var.set(_prev_display)
+                    self.update_status("ℹ️ Download abgebrochen")
+                    return
+
             logger.info(f"🔄 Wechsle zu Modell {canonical}")
             self._start_progress_for_model_switch()
             self._unload_current_model_if_needed()
@@ -125583,6 +128384,27 @@ class DragonWhispererGUI:
             self.update_status(f"❌ Fehler beim Modellwechsel: {str(e)[:50]}")
         finally:
             self._model_change_in_progress = False
+
+    def _is_fine_tune_cached(self, model_name: str) -> bool:
+        """Heuristik: ist ein Fine-Tune bereits lokal heruntergeladen?
+
+        Offizielle Modelle (ohne /) → immer True (kein Dialog).
+        Fine-Tunes mit / → prüfe HuggingFace-Cache-Größe (>100 MB = gecacht).
+        """
+        if "/" not in model_name:
+            return True
+        from pathlib import Path as _P
+        _safe = model_name.replace("/", "--")
+        _cache = _P.home() / ".cache" / "huggingface" / "hub" / f"models--{_safe}"
+        if not _cache.exists():
+            return False
+        try:
+            _total = sum(
+                f.stat().st_size for f in _cache.rglob("*") if f.is_file()
+            )
+            return _total > 100 * 1024 * 1024
+        except Exception:
+            return False
 
     def _normalize_model_name(self, name: str) -> str:
         """Normalisiert den Modellnamen (Trimmen, Lowercase, Entfernen von Sonderzeichen)."""
@@ -135862,6 +138684,16 @@ class WhisperController:
         self._stop_event: threading.Event = threading.Event()
         self._processing_thread: threading.Thread | None = None
         self._processing_token: Any = None
+        # [FIX-v37a] Mikrofon-Unterstützung (lazy init)
+        self._mic_stream: Any = None
+        self._mic_device_index: int | None = None
+        self._mic_active: bool = False
+        self._is_microphone: bool = False
+        self._mic_thread: Any = None
+        self._mic_chunk_seconds: float = 5.0
+        self._mic_overflows: int = 0
+        self._mic_chunks_total: int = 0
+        self._mic_bytes_total: int = 0
         self._stop_thread: threading.Thread | None = None
         self._idle_waiter_thread: threading.Thread | None = None
         self._idle_waiter_lock: threading.RLock = threading.RLock()
@@ -144694,13 +147526,19 @@ class StreamHandler:
                         _reader_map = getattr(_sm, "_reader_stats", None) or {}
                         _rstat = _reader_map.get(process_id)
                         if _rstat:
-                            _chunks_reader = int(_rstat.get("flushed_chunks", -1))
+                            _chunks_reader = int(
+                                _rstat.get("flushed_chunks",
+                                    _rstat.get("total_chunks", -1))
+                            )
                             break
                 if _chunks_reader < 0:
                     _reader_map = getattr(self, "_reader_stats", None) or {}
                     _rstat = _reader_map.get(process_id)
                     if _rstat:
-                        _chunks_reader = int(_rstat.get("flushed_chunks", -1))
+                        _chunks_reader = int(
+                            _rstat.get("flushed_chunks",
+                                _rstat.get("total_chunks", -1))
+                        )
                 if _chunks_reader < 0 and _ap_ref is not None:
                     _fm_ref = getattr(_ap_ref, "ffmpeg_manager", None)
                     if _fm_ref is not None:
@@ -144709,10 +147547,31 @@ class StreamHandler:
                         ).get(process_id)
                         if _rstat_fm:
                             _chunks_reader = int(
-                                _rstat_fm.get("flushed_chunks", -1),
+                                _rstat_fm.get("flushed_chunks",
+                                    _rstat_fm.get("total_chunks", -1)),
                             )
             except Exception:
                 pass
+
+            # [FIX-v66] Direct-Reader-Stats (mode=direct, TikTok/Youtube-Live).
+            # _direct_reader_stats_by_pid wird in AudioProcessor geschrieben,
+            # aber die Summary liest nur _reader_stats. Key-Mismatch: chunks
+            # (statt flushed_chunks) im Direct-Dict.
+            if _chunks_reader < 0:
+                try:
+                    _dr_ap_ref = getattr(self, "_ap_ref", None)
+                    if _dr_ap_ref is not None:
+                        _dr_ap = _dr_ap_ref()
+                        if _dr_ap is not None:
+                            _dr_map = getattr(_dr_ap, "_direct_reader_stats_by_pid", None) or {}
+                            _dr = _dr_map.get(process_id)
+                            if _dr:
+                                _chunks_reader = int(
+                                    _dr.get("flushed_chunks",
+                                        _dr.get("chunks", -1))
+                                )
+                except Exception:
+                    pass
 
             if _chunks_pinfo <= 0 and _chunks_reader > 0:
                 _chunks_pinfo = _chunks_reader
@@ -144794,6 +147653,30 @@ class StreamHandler:
                     if _chunks_reader > 0 and _chunks_ap >= int(_chunks_reader * 0.9)
                     else ("PARTIAL" if _chunks_reader > 0 else "UNKNOWN")
                 )
+                # [FIX-v64-DIAG] Timing-Diagnose (temporaer)
+                try:
+                    _diag_ap_ok = _st1_ap is not None
+                    _diag_timed_len = (
+                        len(getattr(_st1_ap, "_timed_transcriptions", []) or [])
+                        if _st1_ap is not None else -1
+                    )
+                    _diag_last_len = (
+                        len(getattr(_st1_ap, "_last_session_transcriptions", []) or [])
+                        if _st1_ap is not None else -1
+                    )
+                    _diag_attr_ap = getattr(self, "audio_processor", None) is not None
+                    _diag_attr_aap = getattr(self, "_audio_processor", None) is not None
+                    _diag_ref = getattr(self, "_ap_ref", None)
+                    _diag_ref_alive = bool(_diag_ref() is not None) if _diag_ref else False
+                    logger.info(
+                        "[ST1-DIAG] _st1_ap=%s timed_len=%d last_len=%d "
+                        "self.audio_processor=%s self._audio_processor=%s "
+                        "_ap_ref_alive=%s",
+                        _diag_ap_ok, _diag_timed_len, _diag_last_len,
+                        _diag_attr_ap, _diag_attr_aap, _diag_ref_alive,
+                    )
+                except Exception as _diag_err:
+                    logger.debug("[ST1-DIAG] Fehler: %s", _diag_err)
                 log_ai(
                     "STREAM-SUMMARY",
                     session=process_id,
@@ -144867,6 +147750,29 @@ class StreamHandler:
                 _ai_sum_skip = int(getattr(
                     self, "_translation_skipped", 0,
                 ))
+                # [FIX-v60] Fallback zu AudioProcessor, wenn StreamHandler
+                # die Counter nicht fuehrt (Writer ist in AudioProcessor).
+                if _ai_sum_google == 0 or _ai_sum_cache == 0 or _ai_sum_skip == 0:
+                    try:
+                        _ap_ref_g = locals().get("_ap_ref")
+                        if _ap_ref_g is None:
+                            _g_getter = getattr(self, "_get_ap", None)
+                            if callable(_g_getter):
+                                _ap_ref_g = _g_getter()
+                            if _ap_ref_g is None:
+                                for _a_attr in ("audio_processor", "_audio_processor"):
+                                    _ap_ref_g = getattr(self, _a_attr, None)
+                                    if _ap_ref_g is not None:
+                                        break
+                        if _ap_ref_g is not None:
+                            if _ai_sum_google == 0:
+                                _ai_sum_google = int(getattr(_ap_ref_g, "_translation_success", 0))
+                            if _ai_sum_cache == 0:
+                                _ai_sum_cache = int(getattr(_ap_ref_g, "_translation_cached", 0))
+                            if _ai_sum_skip == 0:
+                                _ai_sum_skip = int(getattr(_ap_ref_g, "_translation_skipped", 0))
+                    except Exception:
+                        pass
                 log_ai(
                     "SUMMARY",
                     chunks_total=(_chunks_ap if _chunks_ap > 0 else (max(0, _chunks_result))),
@@ -144897,7 +147803,7 @@ class StreamHandler:
     def _read_chunk(
         self,
         process: subprocess.Popen,
-        timeout: float = 30.0,
+        timeout: float = 60.0,  # [FIX-v15] war 30.0 (Twitch braucht länger)
         chunk_size: int = 320000,
         process_id: str = "unknown",
         extra_debug: bool = False,
@@ -145520,6 +148426,9 @@ class StreamHandler:
             logger.error(f"[READER][{state.process_id}] {msg}")
 
         timeout = getattr(state, "reader_timeout", 30.0)
+        # [FIX-v16] Live-Streams brauchen längeren Timeout
+        if timeout < 60.0:
+            timeout = 60.0
         max_retries = getattr(state, "reader_max_retries", 5)
         retry_delay = 0.5
         chunk_size = getattr(state, "chunk_size", 320000)
@@ -145926,11 +148835,38 @@ class StreamHandler:
             )
 
         ffmpeg = state.ffmpeg
-        process_info = (
-            ffmpeg._processes.get(state.process_id)
-            if hasattr(ffmpeg, "_processes")
-            else None
-        )
+        # [FIX-v32] Inline-Reader-Aktivität prüfen (direkt am FFmpegManager)
+        _v32_inline_last = getattr(ffmpeg, "_inline_reader_last_data", 0) or 0
+        if _v32_inline_last > 0:
+            try:
+                _v32_age = time.time() - _v32_inline_last
+                if _v32_age < 10.0:
+                    # Inline-Reader aktiv in den letzten 10s
+                    state._dead_thread_counter = 0
+                    if is_verbose:
+                        logger.debug(
+                            f"[READER-HEALTH] ✅ Inline-Reader aktiv "
+                            f"(age={_v32_age:.1f}s, "
+                            f"chunks={getattr(ffmpeg, '_inline_reader_chunks', 0)}, "
+                            f"bytes={getattr(ffmpeg, '_inline_reader_bytes', 0)})",
+                            extra={"component": "reader_health"},
+                        )
+                    return True
+            except Exception:
+                pass
+        # [FIX-v12] ProcessInfo unter beiden möglichen Keys suchen
+        process_info = None
+        if hasattr(ffmpeg, "_processes"):
+            process_info = ffmpeg._processes.get(state.process_id)
+            if process_info is None:
+                process_info = ffmpeg._processes.get(
+                    getattr(state, "pid", None)
+                )
+            if process_info is None:
+                # Fallback: nimm den ersten Eintrag (nur ein Prozess aktiv)
+                with contextlib.suppress(Exception):
+                    process_info = next(iter(ffmpeg._processes.values()))
+        # [FIX-v12] Ende ProcessInfo-Suche
 
         if process_info is None:
             logger.warning(
@@ -145948,13 +148884,46 @@ class StreamHandler:
         if read_thread is not None and read_thread.is_alive():
             idle_time = 0.0
             if hasattr(process_info, "last_activity"):
-                idle_time = current_time - process_info.last_activity
+                # [FIX-v13] Zeitbasis-Mismatch beheben:
+                # last_activity ist time.time(), current_time ist monotonic()
+                # → immer positive idle_time berechnen
+                try:
+                    idle_time = time.time() - float(process_info.last_activity)
+                    if idle_time < 0:
+                        idle_time = 0.0
+                except Exception:
+                    idle_time = 0.0
 
             if idle_time > timeout:
+                # [FIX-v31] pipe_mode: last_activity könnte nicht aktualisiert
+                #   sein (z. B. wenn Inline-Reader aktiv ist). Prüfe daher
+                #   zusätzlich, ob die chunks/bytes steigen.
+                _v31_is_pipe = bool(getattr(process_info, "pipe_mode", False))
+                _v31_chunks_now = int(getattr(process_info, "chunks_processed", 0) or 0)
+                _v31_bytes_now = int(getattr(process_info, "bytes_read", 0) or 0)
+                _v31_chunks_prev = int(getattr(state, "_v31_chunks_prev", 0) or 0)
+                _v31_bytes_prev = int(getattr(state, "_v31_bytes_prev", 0) or 0)
+                _v31_chunks_growing = _v31_chunks_now > _v31_chunks_prev
+                _v31_bytes_growing = _v31_bytes_now > _v31_bytes_prev
+                state._v31_chunks_prev = _v31_chunks_now
+                state._v31_bytes_prev = _v31_bytes_now
+                if _v31_is_pipe and (_v31_chunks_growing or _v31_bytes_growing):
+                    # Daten fließen! Health-Check ist false-positive.
+                    if is_verbose:
+                        logger.debug(
+                            f"[READER-HEALTH] ✅ pipe_mode: chunks {_v31_chunks_prev}→{_v31_chunks_now}, "
+                            f"bytes {_v31_bytes_prev}→{_v31_bytes_now} – trotz idle_time={idle_time:.1f}s gesund",
+                            extra={"component": "reader_health"},
+                        )
+                    state._dead_thread_counter = 0
+                    return True
                 logger.warning(
                     f"[READER-HEALTH] ⚠️ Reader-Thread lebt, aber inaktiv seit {idle_time:.1f}s (>{timeout}s) – starte neu",
                     extra={"component": "reader_health"},
                 )
+                # [FIX-v14] Neustart-Delay: 500ms → 5s (verhindert schnelle Loop)
+                import time as _t14
+                _t14.sleep(5.0)
                 self._restart_reader_thread(state)
                 state._reader_restart_count += 1
                 return False
@@ -147690,7 +150659,7 @@ class StreamHandler:
                 logger.debug("Read queue cleared before restart.")
 
             if hasattr(self, "_read_buffer"):
-                self._read_buffer = b""
+                self._read_buffer = bytearray()  # [FIX-v14] war b""
             if hasattr(self, "_reader_stop_event"):
                 self._reader_stop_event.clear()
 
@@ -156650,11 +159619,10 @@ class AudioProcessor:
                                     _rt is not None and _rt.is_alive(),
                                 )
                             _o2_no_item_s = now - last_activity_time
-                            if debug_level >= 3:
-                                log_debug(
-                                    f"Inaktivität ({INACTIVITY_TIMEOUT:.1f}s), aber FFmpeg läuft – warte weiter",
-                                    extra={"component": "dispatcher"},
-                                )
+                            # [FIX-v59] Un-rate-limitierter Log entfernt.
+                            # War 32M× in 617s → 3.5 GB Log. Die
+                            # [STREAM-INACTIVITY] Zeile darunter ist
+                            # rate-limitiert (reset_n<=5 or %10==0).
                             _o2_alt_path_active = bool(_o2_reader_alive)
                             _o2_log_fn = (
                                 log_debug if _o2_alt_path_active else log_warning
@@ -161571,6 +164539,20 @@ class AudioProcessor:
                     logger.debug(
                         f"[DISPATCH] Chunk {chunk_id}: Normal-Modus – {len(unique_segments)} Segmente direkt ausgegeben",
                     )
+                # [FIX-v65] Timing-Speicherung auch im Normal-Modus (Headless-Standard).
+                # Ohne diesen Block bleibt _timed_transcriptions leer weil der
+                # existierende extend-Block nur in _dispatch_subtitle_mode laeuft,
+                # aber subtitle_mode in Headless immer False ist.
+                if self.settings.config.ENABLE_TIMED_TRANSCRIPTIONS:
+                    try:
+                        with self._subtitle_lock:
+                            for _i, _s in enumerate(unique_segments):
+                                self._clamp_segment_to_hard_cap(_s, 'extend', _i)
+                            self._timed_transcriptions.extend(unique_segments)
+                    except Exception as _ext_exc:
+                        logger.error(
+                            f"Chunk #{chunk_id}: Fehler beim Speichern der Timed-Transkriptionen: {_ext_exc}"
+                        )
                 self._emit_segments_directly(
                     unique_segments,
                     transcription_callback,
@@ -173102,7 +176084,9 @@ class AudioProcessor:
                 max_workers=1,
                 thread_name_prefix="TranscribeTimeout",
                 max_queue_size=100,
-                thread_factory=daemon_thread_factory,
+                # [FIX-v47] thread_factory nicht unterstützt von OptimizedThreadPoolExecutor
+                # thread_factory=daemon_thread_factory,
+
             )
             self._transcribe_timeout_executor = new_executor
 
@@ -173656,6 +176640,12 @@ class AudioProcessor:
         logger = logging.getLogger("dragon")
         start_time = time.monotonic()
         call_id = f"start-{int(time.time() * 1000)}-{id(self)}"
+        # [FIX-v33] DIAG-STARTPROC: ERROR → DEBUG
+        logger.debug(
+            f"[DIAG-STARTPROC] start_processing AUFGERUFEN: "
+            f"is_direct_url={is_direct_url}, url={url[:80]!r}, "
+            f"kwargs_keys={list(kwargs.keys())}"
+        )
 
         if not hasattr(self, "_start_processing_lock"):
             self._start_processing_lock = threading.RLock()
@@ -174113,6 +177103,26 @@ class AudioProcessor:
 
             logger.debug("[PROCESSOR] Starting dispatcher...")
             self._start_dispatcher()
+            # [FIX-v9-STARTDISP] Post-Check nach _start_dispatcher()
+            try:
+                _post_disp = getattr(self, "_dispatcher", None)
+                _post_thr = getattr(self, "_dispatcher_thread", None)
+                # [FIX-v34] FIX-v9-Log: ERROR → DEBUG
+                logger.debug(
+                    f"[FIX-v9-STARTDISP] Nach _start_dispatcher(): "
+                    f"_dispatcher={_post_disp is not None}, "
+                    f"_dispatcher_thread={_post_thr is not None and _post_thr.is_alive() if _post_thr else False}"
+                )
+                # [FIX-v59] Thread.is_alive() = Erfolg. _dispatcher wird nie
+                # gesetzt (Thread-basierter Dispatcher, kein Objekt-Attribut).
+                if _post_disp is None and _post_thr is not None and _post_thr.is_alive():
+                    logger.debug(
+                        "[FIX-v9-STARTDISP] Thread läuft (TID=%s) – OK (kein _dispatcher-Attr)",
+                        _post_thr.ident,
+                    )
+            except Exception as _e4:
+                logger.error(f"[FIX-v9-STARTDISP] Fehler: {_e4}")
+            # ENDE FIX-v9-STARTDISP
             time.sleep(0.05)
 
             if not self._dispatcher_thread or not self._dispatcher_thread.is_alive():
@@ -175476,6 +178486,1262 @@ class AudioProcessor:
 
         ext = getattr(self, "_external_cancel_event", None)
         return bool(ext is not None and ext.is_set())
+
+    # ══════════════════════════════════════════════════════════════════
+    # [FIX-v37a] MIKROFON-UNTERSTÜTZUNG
+    # ══════════════════════════════════════════════════════════════════
+
+    # [FIX-v42] Virtuelle ALSA-Geräte, die keine echten Mikrofone sind.
+    #   HINWEIS: "pipewire" und "pulse" sind NICHT mehr in der Blacklist –
+    #   sie sind oft die einzigen Geräte, die unter Linux zuverlässig
+    #   funktionieren (PulseAudio/PipeWire-Bridge).
+    _VIRTUAL_MIC_NAMES = (
+        "lavrate", "samplerate", "speexrate", "speex", "upmix",
+        "vdownmix", "spdif", "dmix", "dsnoop", "null", "front",
+        "rear", "center_lfe", "side", "surround", "iec958", "hdmi",
+    )
+
+    def _resample_to_16k(self, pcm_bytes: bytes, native_rate: int) -> bytes:
+        """Resampled int16-PCM von native_rate auf 16000 Hz.
+
+        [FIX-v53] Qualitativ hochwertiges Resampling:
+          1. scipy.signal.resample_poly (FIR-Filter, Anti-Aliasing, ideal)
+          2. Fallback: soxr (sehr schnell, hohe Qualität)
+          3. Fallback: lineare Interpolation (nur Notlösung)
+
+        Bei 48000 → 16000 Hz: Downsampling-Faktor 3, muss Anti-Aliasing
+        haben sonst entstehen Alias-Frequenzen die Whisper verwirren.
+        """
+        if not pcm_bytes or native_rate == 16000:
+            return pcm_bytes
+        try:
+            import numpy as _np
+            data = _np.frombuffer(pcm_bytes, dtype=_np.int16)
+            if data.size == 0:
+                return b""
+
+            # ── 1. scipy.signal.resample_poly (FIR-Filter, ideal) ────
+            try:
+                from scipy.signal import resample_poly as _rp53
+                from math import gcd as _gcd53
+                _g = _gcd53(native_rate, 16000)
+                _up = 16000 // _g
+                _down = native_rate // _g
+                _resampled = _rp53(data.astype(_np.float32), _up, _down)
+                _clipped = _np.clip(_resampled, -32768, 32767).astype(_np.int16)
+                return _clipped.tobytes()
+            except ImportError:
+                pass  # scipy fehlt → nächster Fallback
+            except Exception as _scipy_e:
+                logger.debug("[MIC] scipy resample_poly: %s", _scipy_e)
+
+            # ── 2. soxr (schnell + hochwertig) ──────────────────────
+            try:
+                import soxr as _soxr53
+                _resampled = _soxr53.resample(
+                    data.astype(_np.float32),
+                    16000.0 / native_rate,
+                    quality="HQ",
+                )
+                _clipped = _np.clip(_resampled, -32768, 32767).astype(_np.int16)
+                return _clipped.tobytes()
+            except ImportError:
+                pass
+            except Exception as _soxr_e:
+                logger.debug("[MIC] soxr: %s", _soxr_e)
+
+            # ── 3. Lineare Interpolation (Notlösung) ────────────────
+            n_out = int(round(data.size * 16000 / native_rate))
+            if n_out <= 0:
+                return b""
+            x_old = _np.linspace(0.0, 1.0, data.size, endpoint=False)
+            x_new = _np.linspace(0.0, 1.0, n_out, endpoint=False)
+            resampled = _np.interp(x_new, x_old, data.astype(_np.float32))
+            return resampled.astype(_np.int16).tobytes()
+        except Exception:
+            return pcm_bytes
+
+    # [FIX-v53] Geräte-Klassifizierung: lesbare Labels aus rohen ALSA-Namen
+    _MIC_DEVICE_CATEGORIES = (
+        (r"arctis|steelseries|hyperx|corsair|razer|logitech|hyperx|astro", "🎧 Headset"),
+        (r"webcam|v4l2|camera|facetime|hd.*cam", "📹 Webcam"),
+        (r"usb.*audio|usb.*mic|usb_mic", "🔌 USB Mikrofon"),
+        (r"hda|realtek|alc|sof-hda|notebook|internal|skl_hda", "💻 Notebook"),
+        (r"blue.*yeti|yeti|rode|shure|samson|audio.technica", "🎙️ Studio Mikrofon"),
+        (r"bluetooth|airpods|buds|bt.*mic", "📡 Bluetooth"),
+        (r"pulse|pipewire|default|sysdefault", "🔊 System-Bridge"),
+    )
+
+    def _classify_microphone(self, name: str) -> str:
+        """[FIX-v53] Klassifiziert ein Gerät anhand des Namens.
+
+        Beispiele:
+          "Arctis Nova 3: USB Audio (hw:0,0)" → "🎧 Headset"
+          "sof-hda-dsp: - (hw:2,0)" → "💻 Notebook"
+          "Integrated_Webcam_FHD" → "📹 Webcam"
+        """
+        import re as _re53
+        _nl = (name or "").lower()
+        for _pat, _label in self._MIC_DEVICE_CATEGORIES:
+            if _re53.search(_pat, _nl):
+                return _label
+        return "🎤 Mikrofon"
+
+    def _friendly_device_label(self, device: dict) -> str:
+        """[FIX-v53] Erstellt einen lesbaren Geräte-Namen für die Combobox.
+
+        Format: "🎧 Headset – Arctis Nova 3 (ALSA, 48kHz)"
+        """
+        _name = device.get("name", "Unbekannt")
+        _hostapi = device.get("hostapi", "")
+        _rate = device.get("default_samplerate", 0)
+        _rate_str = f" ({int(_rate/1000)}kHz)" if _rate else ""
+        _host_str = f" [{_hostapi}]" if _hostapi else ""
+        _cat = self._classify_microphone(_name)
+        # Kurzer Name: alles vor ":" (bei ALSA-Geräten)
+        _short = _name.split(":")[0].strip() if ":" in _name else _name
+        return f"{_cat}: {_short}{_host_str}{_rate_str}"
+
+    def _list_microphone_devices(self) -> list[dict]:
+        """Liste aller ECHTEN Hardware-Input-Geräte via sounddevice.
+
+        [FIX-v38] Filtert virtuelle ALSA-Geräte (lavrate, speexrate,
+        upmix, default, pipewire, pulse, ...) heraus, damit der User
+        nur echte Mikrofone sieht.
+
+        Returns:
+            Liste von Dicts mit: index, name, channels, default_samplerate
+        """
+        import logging
+        logger = logging.getLogger("dragon")
+        try:
+            import sounddevice as sd
+        except ImportError:
+            logger.warning("[MIC] sounddevice nicht installiert")
+            return []
+        try:
+            devices = sd.query_devices()
+            hostapis = sd.query_hostapis()
+        except Exception as e:
+            logger.error("[MIC] query_devices fehlgeschlagen: %s", e)
+            return []
+
+        # [FIX-v43] Host-APIs auf ERROR-Level loggen (Diagnose)
+        try:
+            _hapis = sd.query_hostapis()
+            for _hi, _h in enumerate(_hapis):
+                logger.error(
+                    "[MIC] Host-API [%d]: %s (Geräte: %d, default_in=%s)",
+                    _hi, _h.get("name"), len(_h.get("devices", [])),
+                    _h.get("default_input_device"),
+                )
+        except Exception as _he:
+            logger.error("[MIC] query_hostapis fehlgeschlagen: %s", _he)
+
+        result = []
+        for i, d in enumerate(devices):
+            if d.get("max_input_channels", 0) <= 0:
+                continue
+
+            name = (d.get("name") or "").strip()
+            name_lower = name.lower()
+
+            # [FIX-v43] Nur die wirklich nutzlosen Geräte filtern.
+            #   "pipewire", "pulse", "default", "sysdefault" sind ZUGELASSEN,
+            #   weil sie auf modernen Linux-Systemen die einzigen
+            #   funktionierenden Input-Geräte sind.
+            _BLACKLIST_V43 = (
+                "lavrate", "samplerate", "speexrate", "speex", "upmix",
+                "vdownmix", "spdif", "dmix", "dsnoop", "null",
+            )
+            if any(v in name_lower for v in _BLACKLIST_V43):
+                continue
+
+            # HostAPI-Name holen (z. B. "ALSA", "PulseAudio", "PipeWire")
+            hostapi_idx = d.get("hostapi", -1)
+            hostapi_name = ""
+            try:
+                if 0 <= hostapi_idx < len(hostapis):
+                    hostapi_name = hostapis[hostapi_idx].get("name", "")
+            except Exception:
+                pass
+
+            # [FIX-v42] Host-API-Index mitliefern (für gezieltes Öffnen)
+            # [FIX-v53] Kategorie + lesbarer Name mitliefern
+            _dev_dict = {
+                "index": i,
+                "name": name or f"Device {i}",
+                "channels": d.get("max_input_channels", 1),
+                "default_samplerate": float(d.get("default_samplerate", 48000.0)),
+                "hostapi": hostapi_name,
+                "hostapi_index": hostapi_idx,
+            }
+            _dev_dict["category"] = self._classify_microphone(_dev_dict["name"])
+            _dev_dict["friendly_label"] = self._friendly_device_label(_dev_dict)
+            result.append(_dev_dict)
+        return result
+
+    def _get_default_microphone_index(self) -> int | None:
+        """Ermittelt das Default-Eingabegerät."""
+        import logging
+        logger = logging.getLogger("dragon")
+        try:
+            import sounddevice as sd
+            default = sd.default.device
+            if isinstance(default, (list, tuple)) and len(default) > 0:
+                idx = int(default[0])
+                if idx >= 0:
+                    return idx
+            if isinstance(default, int) and default >= 0:
+                return default
+        except Exception:
+            pass
+        # Fallback: erstes Input-Gerät
+        devices = self._list_microphone_devices()
+        if devices:
+            return devices[0]["index"]
+        return None
+
+    def start_microphone_processing(
+        self,
+        device_index: int | None = None,
+    ) -> bool:
+        """Startet die Mikrofon-Aufnahme (Live-Transkription + Übersetzung).
+
+        Nutzt die bestehende Pipeline (Dispatcher → Whisper → Übersetzung).
+        Nur die Audio-Quelle ist anders: sounddevice.InputStream statt FFmpeg.
+
+        Args:
+            device_index: Index des Mikrofons (None = Default-Gerät).
+
+        Returns:
+            True bei Erfolg, False bei Fehler.
+        """
+        import logging
+        import threading
+        logger = logging.getLogger("dragon")
+
+        try:
+            import sounddevice as sd
+        except ImportError:
+            logger.error("[MIC] sounddevice nicht installiert – Mikrofon nicht verfügbar")
+            return False
+
+        # ── 1. Prüfen: kein anderer Stream läuft ──────────────────────
+        with self._state_lock:
+            if self._state not in (self.State.IDLE, self.State.ERROR):
+                logger.warning(
+                    "[MIC] ⚠️ start_microphone_processing: State=%s (nicht IDLE)",
+                    self._state.name if hasattr(self._state, "name") else str(self._state),
+                )
+                return False
+
+        # ── 2. Gerät auflösen ────────────────────────────────────────
+        if device_index is None:
+            device_index = self._get_default_microphone_index()
+        if device_index is None:
+            logger.error("[MIC] ❌ Kein Mikrofon-Gerät gefunden")
+            return False
+
+        # ── 3. State → STARTING ──────────────────────────────────────
+        self._is_microphone = True
+        self._mic_device_index = device_index
+        self._state = self.State.STARTING
+        self._stop_event.clear()
+        self._processing_token = object()
+        self._mic_overflows = 0
+        self._mic_chunks_total = 0
+        self._mic_bytes_total = 0
+        logger.info("[MIC] 🎤 Mikrofon-Start: Gerät=%d", device_index)
+
+        # ── 4. Executors + Dispatcher starten (wie start_processing) ─
+        # [FIX-v39] Diagnose: transcription_engine prüfen
+        _te = getattr(self, "transcription_engine", None) or getattr(self, "_transcription_engine", None)
+        if _te is None:
+            logger.error("[MIC] ❌ transcription_engine ist None – Transkription wird scheitern!")
+        else:
+            _avail = None
+            try:
+                if hasattr(_te, "is_available"):
+                    _avail = _te.is_available()
+                elif hasattr(_te, "available"):
+                    _avail = _te.available
+            except Exception as _e:
+                _avail = f"<error: {_e}>"
+            logger.info(
+                "[MIC] 🎤 transcription_engine=%s, available=%s",
+                type(_te).__name__, _avail,
+            )
+
+        try:
+            self._init_transcription_executor()
+            self._init_translation_executor()
+            # [FIX-v44] Timeout-Executor auch initialisieren
+            #   (fehlte bisher → "Timeout-Executor ist None")
+            try:
+                if hasattr(self, "_init_timeout_executor"):
+                    self._init_timeout_executor()
+                    logger.error("[MIC] ✅ Timeout-Executor initialisiert")
+                else:
+                    from concurrent.futures import ThreadPoolExecutor
+                    self._transcribe_timeout_executor = ThreadPoolExecutor(
+                        max_workers=1,
+                        thread_name_prefix="TranscribeTimeout",
+                    )
+                    logger.error("[MIC] ✅ Timeout-Executor (Fallback) erstellt")
+            except Exception as _to_e:
+                logger.error("[MIC] ⚠️ Timeout-Executor-Init: %s", _to_e)
+
+            if hasattr(self, "_start_dispatcher"):
+                self._start_dispatcher()
+        except Exception as e:
+            logger.error("[MIC] ❌ Executor/Dispatcher-Start fehlgeschlagen: %s", e)
+            self._state = self.State.ERROR
+            self._is_microphone = False
+            return False
+
+        # ── 5. sounddevice-Stream öffnen (Callback-basiert) ──────────
+        # [FIX-v40] Callback-Stream statt blockierendem read().
+        #   read() blockiert → ALSA-Puffer läuft voll → XRUN-Overflows.
+        #   Callback wird von PortAudio aufgerufen, sobald Daten da sind
+        #   → kein Overflow möglich.
+        native_rate = 16000
+        try:
+            dev_info = sd.query_devices(device_index)
+            native_rate = int(dev_info.get("default_samplerate", 48000))
+            if native_rate <= 0:
+                native_rate = 48000
+        except Exception as e:
+            logger.warning("[MIC] native Samplerate nicht ermittelbar: %s", e)
+            native_rate = 48000
+
+        self._mic_native_rate = native_rate
+        chunk_seconds = float(getattr(self, "_mic_chunk_seconds", 5.0))
+        # Ziel-Chunk-Größe in Bytes (16-bit mono): native_rate * chunk_seconds * 2
+        self._mic_target_chunk_bytes = int(native_rate * chunk_seconds) * 2
+        self._mic_callback_buffer = bytearray()
+
+        logger.error(
+            "[MIC] 🎤 Öffne Stream (callback): Gerät=%d, native_rate=%d Hz, "
+            "chunk_seconds=%.1f, target_bytes=%d",
+            device_index, native_rate, chunk_seconds, self._mic_target_chunk_bytes,
+        )
+
+        # ── Engine-Lookup (aus self, controller_ref, gui_ref) ───────
+        _te = getattr(self, "transcription_engine", None)
+        if _te is None:
+            _te = getattr(self, "_transcription_engine", None)
+        if _te is None:
+            logger.error("[MIC] ❌ transcription_engine ist None – suche Fallback")
+            try:
+                _ctrl = getattr(self, "controller_ref", None)
+                if _ctrl is not None:
+                    _te2 = getattr(_ctrl, "transcription_engine", None)
+                    if _te2 is not None:
+                        self.transcription_engine = _te2
+                        self._transcription_engine = _te2
+                        _te = _te2
+                        logger.error("[MIC] ✅ Engine aus controller_ref: %s", type(_te2).__name__)
+                if _te is None:
+                    _gui = getattr(_ctrl, "gui_ref", None) if _ctrl else None
+                    if _gui is not None:
+                        _te3 = getattr(_gui, "transcription_engine", None)
+                        if _te3 is not None:
+                            self.transcription_engine = _te3
+                            self._transcription_engine = _te3
+                            _te = _te3
+                            logger.error("[MIC] ✅ Engine aus gui_ref: %s", type(_te3).__name__)
+            except Exception as _e:
+                logger.error("[MIC] ❌ Engine-Lookup-Fehler: %s", _e)
+        else:
+            logger.error("[MIC] ✅ transcription_engine vorhanden: %s", type(_te).__name__)
+
+        # [FIX-v41] MODELL LADEN (der eigentliche Fix für engine_unavailable!)
+        #   start_processing ruft engine.load_model(model_name) auf –
+        #   start_microphone_processing hat das bisher NICHT gemacht.
+        #   Deshalb: is_functional() = False → engine_unavailable.
+        if _te is not None:
+            try:
+                # [FIX-v51] Modell-Auswahl aus GUI holen (nicht base-Fallback)
+                #   Prioritäten:
+                #   1. GUI-Modell (self.model_var.get()) – was der User gewählt hat
+                #   2. self.current_model / self.model_name
+                #   3. settings.default_model / settings.model_size
+                #   4. Fallback: medium (nicht base – base ist zu klein für Deutsch)
+                _model_name = None
+                # 1. GUI-Modell (tk.StringVar)
+                try:
+                    _mv = getattr(self, "model_var", None)
+                    if _mv is not None and hasattr(_mv, "get"):
+                        _v = _mv.get()
+                        if _v and isinstance(_v, str):
+                            _model_name = _v
+                except Exception:
+                    pass
+                # 1b. GUI-Referenz (falls AudioProcessor nicht direkt auf GUI zeigt)
+                if not _model_name:
+                    try:
+                        _ctrl = getattr(self, "controller_ref", None)
+                        if _ctrl is not None:
+                            _gui = getattr(_ctrl, "gui_ref", None)
+                            if callable(_gui):
+                                _gui = _gui()
+                            if _gui is not None:
+                                _mv2 = getattr(_gui, "model_var", None)
+                                if _mv2 is not None and hasattr(_mv2, "get"):
+                                    _v2 = _mv2.get()
+                                    if _v2 and isinstance(_v2, str):
+                                        _model_name = _v2
+                    except Exception:
+                        pass
+                # 2. self-Attribute
+                if not _model_name:
+                    _model_name = getattr(self, "current_model", None) or getattr(
+                        self, "model_name", None
+                    )
+                # 3. Settings
+                if not _model_name:
+                    _model_name = getattr(
+                        getattr(self, "settings", None), "default_model", None
+                    ) or getattr(
+                        getattr(self, "settings", None), "model_size", None
+                    )
+                # 4. Fallback: medium (nicht base)
+                if not _model_name:
+                    _model_name = "medium"
+                logger.error(
+                    "[MIC] 🎯 Modell-Auswahl: %r (aus GUI/Settings/Fallback)",
+                    _model_name,
+                )
+                _current = None
+                try:
+                    if hasattr(_te, "get_current_model"):
+                        _current = _te.get_current_model()
+                except Exception:
+                    pass
+                if _current != _model_name:
+                    logger.error(
+                        "[MIC] 🧠 Lade Modell '%s' (aktuell: %s) ...",
+                        _model_name, _current,
+                    )
+                    try:
+                        _te.load_model(_model_name, set_active=True)
+                        logger.error("[MIC] ✅ Modell '%s' geladen", _model_name)
+                    except Exception as _lm:
+                        logger.error("[MIC] ❌ load_model('%s') fehlgeschlagen: %s", _model_name, _lm)
+                else:
+                    logger.error("[MIC] ✅ Modell '%s' bereits geladen", _model_name)
+                # Prüfen, ob Engine jetzt funktional ist
+                try:
+                    _func = _te.is_functional() if hasattr(_te, "is_functional") else None
+                    logger.error("[MIC] 🔍 is_functional() = %s", _func)
+                except Exception as _e:
+                    logger.error("[MIC] ⚠️ is_functional() Prüfung: %s", _e)
+            except Exception as _me:
+                logger.error("[MIC] ❌ Modell-Laden fehlgeschlagen: %s", _me)
+
+        # ── Stream öffnen (Callback) ─────────────────────────────────
+        # [FIX-v42] Host-API explizit ermitteln + Stereo + latency=None
+        #   Grund: PortAudio wählt standardmäßig eine Host-API (z.B.
+        #   PulseAudio), unter der das ALSA-Gerät nicht registriert ist
+        #   → "host API not found". Wir öffnen das Gerät mit der
+        #   Host-API, unter der es tatsächlich registriert ist.
+        _hostapi_idx = None
+        try:
+            _dinfo = sd.query_devices(device_index)
+            _hostapi_idx = _dinfo.get("hostapi", None)
+        except Exception:
+            pass
+
+        if _hostapi_idx is not None:
+            try:
+                _hapi_name = sd.query_hostapis(_hostapi_idx).get("name", "?")
+                logger.error(
+                    "[MIC] 🔍 Gerät %d ist unter Host-API '%s' (idx=%d) registriert",
+                    device_index, _hapi_name, _hostapi_idx,
+                )
+            except Exception:
+                pass
+
+        # [FIX-v53] Plattformabhängige Kandidaten.
+        #   Linux: pulse, pipewire, default (PipeWire-Bridges) zuerst
+        #   Windows: WASAPI (Standard), dann DirectSound
+        #   macOS: CoreAudio (Standard)
+        _is_linux = sys.platform.startswith("linux")
+        _is_macos = sys.platform == "darwin"
+        _is_windows = sys.platform.startswith("win")
+
+        _candidates = [
+            {"device": device_index, "channels": 2, "latency": None},
+            {"device": device_index, "channels": 1, "latency": None},
+            {"device": device_index, "channels": 2, "latency": 0.1},
+        ]
+
+        # Linux: PipeWire/PulseAudio-Bridges als Fallback
+        if _is_linux:
+            for _str_dev in ("pulse", "pipewire", "default"):
+                _candidates.append({
+                    "device": _str_dev,
+                    "channels": 2,
+                    "latency": None,
+                })
+                _candidates.append({
+                    "device": _str_dev,
+                    "channels": 1,
+                    "latency": None,
+                })
+
+        # Windows: DirectSound als Fallback (wenn WASAPI scheitert)
+        if _is_windows:
+            for _str_dev in ("default", "DirectSound: default"):
+                _candidates.append({
+                    "device": _str_dev,
+                    "channels": 2,
+                    "latency": None,
+                })
+
+        # macOS: coreaudio default
+        if _is_macos:
+            for _str_dev in ("default",):
+                _candidates.append({
+                    "device": _str_dev,
+                    "channels": 2,
+                    "latency": None,
+                })
+        # [FIX-v43] String-Kandidaten: pulse / pipewire / default
+        #   Wenn die PortAudio-Binary in der venv kein PulseAudio-HostAPI
+        #   hat, schlägt device=0 (ALSA) fehl, weil PipeWire das Gerät hält.
+        #   Diese Kandidaten probieren die Bridge-Geräte direkt.
+        for _str_dev in ("pulse", "pipewire", "default"):
+            _candidates.append({
+                "device": _str_dev,
+                "channels": 2,
+                "latency": None,
+            })
+
+        # ALSA-Gerätenamen als Fallback (plughw:0,0 etc.)
+        try:
+            _dev_name = (sd.query_devices(device_index).get("name") or "").strip()
+            if "hw:" in _dev_name or "plughw:" in _dev_name:
+                _candidates.append({
+                    "device": _dev_name,
+                    "channels": 2,
+                    "latency": None,
+                })
+        except Exception:
+            pass
+
+        _opened = False
+        _last_err = None
+        for _cand in _candidates:
+            try:
+                self._mic_channels = _cand["channels"]
+                self._mic_stream = sd.InputStream(
+                    device=_cand["device"],
+                    samplerate=native_rate,
+                    channels=_cand["channels"],
+                    dtype="int16",
+                    blocksize=0,
+                    latency=_cand["latency"],
+                    callback=self._microphone_callback,
+                )
+                self._mic_stream.start()
+                _opened = True
+                logger.error(
+                    "[MIC] ✅ Stream geöffnet: device=%r, rate=%d Hz, "
+                    "channels=%d, latency=%r",
+                    _cand["device"], native_rate, _cand["channels"],
+                    _cand["latency"],
+                )
+
+                # [FIX-v52] PipeWire-Source-Diagnose + Auto-Switch auf Arctis
+                #   Wenn der User "Arctis Nova 3" gewählt hat (oder einen
+                #   anderen Hardware-Namen), aber die Default-Source das
+                #   interne Mic ist → versuchen wir, die Arctis-Source
+                #   zur Default-Source zu machen (wpctl set-default).
+                try:
+                    import shutil as _sh52
+                    import subprocess as _sub52
+                    if _sh52.which("wpctl"):
+                        # 1. Aktuelle Default-Source
+                        _r52 = _sub52.run(
+                            ["wpctl", "inspect", "@DEFAULT_AUDIO_SOURCE@"],
+                            capture_output=True, text=True, timeout=2,
+                        )
+                        _current_name = ""
+                        if _r52.returncode == 0:
+                            for _l in _r52.stdout.splitlines():
+                                _ls = _l.strip()
+                                if _ls.startswith("* node.description") or _ls.startswith("* node.name"):
+                                    _current_name = _ls
+                                    break
+                            if _current_name:
+                                logger.error(
+                                    "[MIC] 🔍 Aktuelle Default-Source: %s",
+                                    _current_name,
+                                )
+
+                        # 2. Prüfen ob User ein Hardware-Mic gewählt hat
+                        #   ("Arctis", "USB", "Headset" im Namen)
+                        _want_hw = any(
+                            k.lower() in (str(_cand.get("device", "")) + " " +
+                                          (sd.query_devices(_cand["device"]).get("name", "")
+                                           if isinstance(_cand["device"], int)
+                                           else str(_cand["device"]))).lower()
+                            for k in ("Arctis", "USB", "Headset", "Mic")
+                        )
+
+                        # 3. Wenn Default-Source = internes Mic (sof-hda-dsp /
+                        #   "Headset Mono" / "Digital Microphone") UND User will
+                        #   Hardware-Mic → versuche Source zu wechseln.
+                        _is_internal = any(
+                            k in _current_name.lower()
+                            for k in ("sof-hda-dsp", "digital_microphone",
+                                      "headset_mono_microphone",
+                                      "internal")
+                        )
+                        if _want_hw and _is_internal:
+                            # Suche alle Sources mit passendem Namen (Arctis)
+                            _r52b = _sub52.run(
+                                ["wpctl", "status"],
+                                capture_output=True, text=True, timeout=2,
+                            )
+                            if _r52b.returncode == 0:
+                                _cand_id = None
+                                _in_sources = False
+                                for _l in _r52b.stdout.splitlines():
+                                    if "├─ Sources:" in _l or "└─ Sources:" in _l:
+                                        _in_sources = True
+                                        continue
+                                    if _in_sources:
+                                        if "├─" in _l or "└─" in _l:
+                                            break
+                                        if any(k in _l.lower() for k in (
+                                            "arctis", "nova 3", "usb audio"
+                                        )):
+                                            # Extrahiere die ID (z.B. "58.")
+                                            import re as _re52
+                                            _m52 = _re52.search(
+                                                r"(\d+)\.\s", _l
+                                            )
+                                            if _m52:
+                                                _cand_id = _m52.group(1)
+                                                break
+
+                                if _cand_id:
+                                    logger.error(
+                                        "[MIC] 🔧 Wechsle Default-Source zu "
+                                        "Arctis (ID %s)...", _cand_id
+                                    )
+                                    _r52c = _sub52.run(
+                                        ["wpctl", "set-default", _cand_id],
+                                        capture_output=True, text=True, timeout=2,
+                                    )
+                                    if _r52c.returncode == 0:
+                                        logger.error(
+                                            "[MIC] ✅ Default-Source auf "
+                                            "Arctis umgestellt (wpctl set-default %s)",
+                                            _cand_id,
+                                        )
+                                        # Kurz warten + erneut prüfen
+                                        import time as _t52
+                                        _t52.sleep(0.3)
+                                        _r52d = _sub52.run(
+                                            ["wpctl", "inspect", "@DEFAULT_AUDIO_SOURCE@"],
+                                            capture_output=True, text=True, timeout=2,
+                                        )
+                                        for _l in _r52d.stdout.splitlines():
+                                            _ls = _l.strip()
+                                            if _ls.startswith("* node.description"):
+                                                logger.error(
+                                                    "[MIC] ✅ Neue Default-Source: %s",
+                                                    _ls,
+                                                )
+                                                break
+                                    else:
+                                        logger.warning(
+                                            "[MIC] ⚠️ wpctl set-default fehlgeschlagen: %s",
+                                            _r52c.stderr.strip(),
+                                        )
+                                else:
+                                    logger.error(
+                                        "[MIC] ⚠️ Keine Arctis-Source gefunden! "
+                                        "Bitte in pavucontrol: Configuration → "
+                                        "Arctis Nova 3 → 'Analog Stereo Duplex' "
+                                        "wählen, dann Input Devices → Arctis → "
+                                        "'Set as fallback' klicken."
+                                    )
+                except FileNotFoundError:
+                    pass  # wpctl nicht vorhanden
+                except Exception as _de52:
+                    logger.debug("[MIC] Source-Diagnose: %s", _de52)
+
+                break
+            except Exception as _e:
+                _last_err = _e
+                logger.warning(
+                    "[MIC] ⚠️ Stream-Kandidat device=%r channels=%d latency=%r "
+                    "fehlgeschlagen: %s",
+                    _cand["device"], _cand["channels"], _cand["latency"], _e,
+                )
+                try:
+                    if self._mic_stream is not None:
+                        self._mic_stream.close()
+                except Exception:
+                    pass
+                self._mic_stream = None
+
+        if not _opened:
+            logger.error(
+                "[MIC] ❌ Stream konnte nicht geöffnet werden "
+                "(alle %d Kandidaten versucht): %s",
+                len(_candidates), _last_err,
+            )
+            self._state = self.State.ERROR
+            self._is_microphone = False
+            return False
+
+        # ── 6. Kein separater Thread mehr (Callback übernimmt) ───────
+        self._mic_thread = None
+
+        # ── 7. State → PROCESSING ────────────────────────────────────
+        self._state = self.State.PROCESSING
+        self._mic_active = True
+        logger.error(
+            "[MIC] ✅ Mikrofon-Aufnahme läuft (Callback-Modus, Gerät=%d, rate=%d Hz)",
+            device_index, native_rate,
+        )
+        return True
+
+    def _ensure_executors_ready(self) -> bool:
+        """Stellt sicher, dass Transcription/Translation/Timeout-Executors laufen.
+
+        [FIX-v44] Nach einem Stream-Stop sind die Executors im SHUTDOWN.
+        Der Mikrofon-Callback sendet aber weiter Chunks → Dispatcher
+        lehnt ab mit 'Executor ist im Zustand SHUTDOWN'. Wir prüfen vor
+        jedem Chunk-Push und initialisieren neu, falls nötig.
+        """
+        import logging
+        _logger = logging.getLogger("dragon")
+        _reinit = False
+
+        # Transcription-Executor
+        # [FIX-v49] OptimizedThreadPoolExecutor hat _shutdown_done, nicht _shutdown
+        _te = getattr(self, "_transcription_executor", None)
+        _te_dead = False
+        if _te is None:
+            _te_dead = True
+        else:
+            _te_dead = bool(getattr(_te, "_shutdown_done", False))
+            # Fallback: andere plausible Attribute
+            if not _te_dead:
+                try:
+                    if hasattr(_te, "is_shutdown") and callable(_te.is_shutdown):
+                        _te_dead = bool(_te.is_shutdown())
+                except Exception:
+                    pass
+        if _te_dead:
+            _logger.error("[MIC] 🔧 Transcription-Executor SHUTDOWN – re-initialisiere")
+            try:
+                if hasattr(self, "_init_transcription_executor"):
+                    self._init_transcription_executor()
+                _reinit = True
+            except Exception as _e:
+                _logger.error("[MIC] ❌ Executor-Init: %s", _e)
+                return False
+
+        # Translation-Executor (optional – nur wenn vorhanden)
+        # [FIX-v49] gleiches Attribut-Problem
+        _tr = getattr(self, "_translation_executor", None)
+        if _tr is not None and getattr(_tr, "_shutdown_done", False):
+            try:
+                if hasattr(self, "_init_translation_executor"):
+                    self._init_translation_executor()
+                _reinit = True
+            except Exception:
+                pass
+
+        # Timeout-Executor (wird oft vergessen!)
+        # [FIX-v49] gleiches Attribut-Problem
+        _to = getattr(self, "_transcribe_timeout_executor", None)
+        if _to is None or getattr(_to, "_shutdown_done", False):
+            _logger.error("[MIC] 🔧 Timeout-Executor None/SHUTDOWN – initialisiere")
+            try:
+                if hasattr(self, "_init_timeout_executor"):
+                    self._init_timeout_executor()
+                    _reinit = True
+                else:
+                    # Fallback: direkt erstellen
+                    from concurrent.futures import ThreadPoolExecutor
+                    self._transcribe_timeout_executor = ThreadPoolExecutor(
+                        max_workers=1,
+                        thread_name_prefix="TranscribeTimeout",
+                    )
+                    _reinit = True
+                    _logger.error("[MIC] ✅ Timeout-Executor (Fallback) erstellt")
+            except Exception as _e:
+                _logger.error("[MIC] ❌ Timeout-Executor-Init: %s", _e)
+
+        if _reinit:
+            _logger.error("[MIC] ✅ Executors neu initialisiert")
+
+            # [FIX-v46] Dispatcher-Referenz + Diagnose
+            #   Vorher hat der Fix nicht gegriffen – wir wissen nicht, welche
+            #   Attribute der Dispatcher hat. Jetzt: mehr Diagnose.
+            try:
+                _disp = getattr(self, "_dispatcher", None)
+                if _disp is None:
+                    _logger.error(
+                        "[MIC] ⚠️ _dispatcher ist None – Executor-Ref-Update "
+                        "nicht möglich"
+                    )
+                else:
+                    # [FIX-v46] Diagnose: Welche Executor-Attribute hat der Dispatcher?
+                    _disp_attrs = []
+                    try:
+                        _disp_attrs = [
+                            a for a in dir(_disp)
+                            if "exec" in a.lower() or "transcri" in a.lower()
+                        ]
+                    except Exception:
+                        pass
+                    _logger.error(
+                        "[MIC] 🔍 Dispatcher-Attribute (Executor-relevant): %s",
+                        _disp_attrs[:15],
+                    )
+
+                    _new_te = getattr(self, "_transcription_executor", None)
+                    _new_to = getattr(self, "_transcribe_timeout_executor", None)
+                    _updated = []
+                    for _attr, _val in (
+                        ("_transcription_executor", _new_te),
+                        ("transcription_executor", _new_te),
+                        ("_executor", _new_te),
+                        ("executor", _new_te),
+                        ("_transcription_exec", _new_te),
+                        ("_timeout_executor", _new_to),
+                        ("timeout_executor", _new_to),
+                        ("_transcribe_timeout_executor", _new_to),
+                    ):
+                        try:
+                            if hasattr(_disp, _attr):
+                                _old = getattr(_disp, _attr, None)
+                                setattr(_disp, _attr, _val)
+                                _updated.append(
+                                    f"{_attr} (id {id(_old) if _old else 'None'}→"
+                                    f"{id(_val) if _val else 'None'})"
+                                )
+                        except Exception:
+                            pass
+                    _logger.error(
+                        "[MIC] ✅ Dispatcher-Refs aktualisiert: %s",
+                        _updated if _updated else "KEINE Treffer – Dispatcher hat keine Executor-Attribute",
+                    )
+
+                    # [FIX-v52] Dispatcher-Reset bei Executor-Reinit:
+                    #   Auch wenn der Dispatcher-Thread lebt, kann er eine
+                    #   alte (SHUTDOWN) Executor-Referenz halten. Wir stoppen
+                    #   ihn explizit + starten neu (holt dann den neuen
+                    #   Executor aus self._transcription_executor).
+                    if not _updated:
+                        _logger.error(
+                            "[MIC] 🔧 Dispatcher-Executor-Ref nicht aktualisierbar – "
+                            "Neustart des Dispatchers..."
+                        )
+                    # [FIX-v52] Immer Dispatcher neu starten (egal ob _updated)
+                    #   wenn ein Executor-Reinit passiert ist.
+                    try:
+                        _stop_ok = False
+                        if hasattr(self, "_stop_dispatcher"):
+                            try:
+                                self._stop_dispatcher()
+                                _stop_ok = True
+                            except Exception as _sd_e:
+                                _logger.warning(
+                                    "[MIC] _stop_dispatcher: %s", _sd_e
+                                )
+                        # Kleine Wartezeit, damit der alte Thread sich beendet
+                        import time as _t52
+                        _t52.sleep(0.2)
+
+                        _start_ok = False
+                        if hasattr(self, "_start_dispatcher"):
+                            try:
+                                self._start_dispatcher()
+                                _start_ok = True
+                            except Exception as _st_e:
+                                _logger.warning(
+                                    "[MIC] _start_dispatcher: %s", _st_e
+                                )
+                        if _stop_ok or _start_ok:
+                            _logger.error(
+                                "[MIC] ✅ Dispatcher neu gestartet "
+                                "(stop=%s, start=%s)",
+                                _stop_ok, _start_ok,
+                            )
+                        else:
+                            _logger.error(
+                                "[MIC] ⚠️ Dispatcher-Neustart nicht möglich – "
+                                "_stop_dispatcher/_start_dispatcher fehlen"
+                            )
+                    except Exception as _de:
+                        _logger.error("[MIC] ❌ Dispatcher-Neustart: %s", _de)
+            except Exception as _de:
+                _logger.error("[MIC] ⚠️ Dispatcher-Ref-Update: %s", _de)
+
+        return True
+
+    def _microphone_callback(self, indata, frames, time_info, status):
+        """PortAudio-Callback: Stereo→Mono, VU-Meter, Chunk-Puffer, Queue."""
+        import logging
+        _logger = logging.getLogger("dragon")
+        try:
+            if status:
+                _logger.warning("[MIC] Stream-Status: %s", status)
+            if indata is None or indata.size == 0:
+                return
+
+            # [FIX-v52] numpy global cachen (einmal pro Prozess)
+            #   `import numpy` in jedem Callback war langsam → Input-Overflow.
+            _np = getattr(self, "_numpy_module", None)
+            if _np is None:
+                try:
+                    import numpy as _np
+                    self._numpy_module = _np
+                except Exception:
+                    _np = None
+
+            # Stereo → Mono mischen
+            _ch = int(getattr(self, "_mic_channels", 1) or 1)
+            try:
+                if _np is not None and _ch == 2 and indata.ndim == 2 and indata.shape[1] == 2:
+                    _mono = indata.astype(_np.float32).mean(axis=1)
+                    _mono16 = _np.clip(_mono, -32768, 32767).astype(_np.int16)
+                    _pcm = _mono16.tobytes()
+                else:
+                    _pcm = indata.tobytes()
+            except Exception:
+                _pcm = indata.tobytes()
+
+            # [FIX-v41] VU-Meter: RMS in dBFS berechnen
+            try:
+                import numpy as _np
+                _samples = _np.frombuffer(_pcm, dtype=_np.int16).astype(_np.float32)
+                if _samples.size > 0:
+                    _rms = float(_np.sqrt(_np.mean(_samples * _samples)))
+                    if _rms > 0:
+                        _dbfs = 20.0 * _np.log10(_rms / 32768.0)
+                    else:
+                        _dbfs = -100.0
+                    self._mic_level_dbfs = float(_dbfs)
+                    self._mic_level_rms = _rms
+                else:
+                    self._mic_level_dbfs = -100.0
+                    self._mic_level_rms = 0.0
+            except Exception:
+                pass
+
+            # [FIX-v49] VU-Diagnose + GUI-Update direkt im Callback
+            #   Der after-Loop (in _update_mic_vu_meter) kann bei Exception
+            #   sterben → "Lädt..." bleibt stehen. Wir schieben das GUI-Update
+            #   sicher per _safe_after aus dem Callback an den GUI-Thread.
+            try:
+                import time as _tv49
+                _now_v49 = _tv49.monotonic()
+                _last_v49 = getattr(self, "_mic_vu_last_cb_log", 0.0)
+
+                # Immer: GUI-Update alle 100ms (VU + Status)
+                _last_gui = getattr(self, "_mic_vu_last_gui", 0.0)
+                if _now_v49 - _last_gui >= 0.1:
+                    self._mic_vu_last_gui = _now_v49
+                    try:
+                        _dbfs_g = float(getattr(self, "_mic_level_dbfs", -100.0))
+                        _rms_g = float(getattr(self, "_mic_level_rms", 0.0))
+                        _chunks_g = int(getattr(self, "_mic_chunks_total", 0))
+                        _active_g = bool(getattr(self, "_mic_active", False))
+                        _gui = getattr(self, "_gui_ref", None) or getattr(
+                            getattr(self, "controller_ref", None), "gui_ref", lambda: None
+                        )()
+                        if _gui is not None:
+                            _safe_fn = getattr(_gui, "_safe_after", None)
+                            if callable(_safe_fn):
+                                _safe_fn(
+                                    0,
+                                    lambda d=_dbfs_g, c=_chunks_g, a=_active_g:
+                                        _gui._update_mic_vu_state(d, c, a),
+                                )
+                    except Exception:
+                        pass
+
+                # Immer: Diagnose alle 5s (ERROR-Level)
+                if _now_v49 - _last_v49 >= 5.0:
+                    _dbfs_v49 = float(getattr(self, "_mic_level_dbfs", -100.0))
+                    _rms_v49 = float(getattr(self, "_mic_level_rms", 0.0))
+                    _chunks_v49 = int(getattr(self, "_mic_chunks_total", 0))
+                    self._mic_vu_last_cb_log = _now_v49
+                    _logger.error(
+                        "🎤 [VU-CB] dBFS=%.1f, RMS=%.1f, chunks=%d "
+                        "(grün=-30..-6, rot=>-6, grau=<-30)",
+                        _dbfs_v49, _rms_v49, _chunks_v49,
+                    )
+                    # [FIX-v55] Mute-Detection: dBFS < -55 UND RMS < 50
+                    #   Der Mute-Fingerprint: Software-Lautstärke kann 100% sein,
+                    #   aber wenn der Hardware-Mute-Taster gedrückt ist, kommt
+                    #   nur Grundrauschen (RMS < 50, dBFS < -55).
+                    #   Das ist der Unterschied zwischen "zu leise" und "stumm".
+                    # [FIX-v55c] Mute-Detection NUR im echten Stream-Modus.
+                    #   Während der Test-Button läuft, ist _mic_test_active=True
+                    #   → wir zeigen keine "STUMM"-Warnung (der Test prüft
+                    #   selbst mit eigener Bewertung).
+                    if (
+                        _dbfs_v49 < -55.0
+                        and _rms_v49 < 50.0
+                        and _chunks_v49 > 0
+                        and not getattr(self, "_mic_test_active", False)
+                        and not getattr(self, "_mic_mute_warned", False)
+                    ):
+                        self._mic_mute_warned = True
+                        _logger.error(
+                            "🎤 [VU-CB] 🔇 MIKROFON STUMM (dBFS=%.1f, RMS=%.1f)\n"
+                            "   Das ist KEIN 'zu leise' – das ist MUTE!\n"
+                            "   Prüfe in dieser Reihenfolge:\n"
+                            "   1. Hardware-Mute-Taster am Headset (linke Ohrmuschel)\n"
+                            "   2. Linux-Audio-Einstellungen: Mute-Symbol (durchgestrichenes Mikro)\n"
+                            "   3. pavucontrol → Input Devices → Arctis → Mute-Button\n"
+                            "   4. wpctl status | grep -i arctis → ist die Source muted?",
+                            _dbfs_v49, _rms_v49,
+                        )
+                    elif _dbfs_v49 < -50.0 and _chunks_v49 > 0:
+                        # Zu leise, aber nicht stumm
+                        if not getattr(self, "_mic_loudness_warned", False):
+                            self._mic_loudness_warned = True
+                            _logger.error(
+                                "🎤 [VU-CB] ⚠️ Signal ZU LEISE (dBFS=%.1f, RMS=%.1f). "
+                                "Mikrofon-Lautstärke erhöhen!\n"
+                                "   1. pavucontrol → Input Devices → Lautstärke 100%%\n"
+                                "   2. alsamixer → F4 (Capture) → Pegel hoch\n"
+                                "   3. Test: arecord -D pulse -f S16_LE -r 48000 -c 2 -d 5 /tmp/t.wav",
+                                _dbfs_v49, _rms_v49,
+                            )
+                        else:
+                            _logger.debug(
+                                "🎤 [VU-CB] ⚠️ Signal leise (dBFS=%.1f)",
+                                _dbfs_v49,
+                            )
+            except Exception:
+                pass
+
+            # Puffer füllen
+            self._mic_callback_buffer.extend(_pcm)
+            if len(self._mic_callback_buffer) < self._mic_target_chunk_bytes:
+                return
+            chunk_bytes = bytes(
+                self._mic_callback_buffer[:self._mic_target_chunk_bytes]
+            )
+            del self._mic_callback_buffer[:self._mic_target_chunk_bytes]
+
+            # Resampling auf 16000 Hz
+            try:
+                chunk_bytes = self._resample_to_16k(chunk_bytes, self._mic_native_rate)
+            except Exception:
+                pass
+
+            # [FIX-v44] Executor-Status prüfen (SHUTDOWN → neu init)
+            if not self._ensure_executors_ready():
+                return
+
+            # In Audio-Queue pushen
+            _aq = getattr(self, "_audio_queue", None) or getattr(self, "_raw_audio_queue", None)
+            if _aq is None:
+                return
+            try:
+                _aq.put(chunk_bytes, timeout=0.5)
+                self._mic_chunks_total = getattr(self, "_mic_chunks_total", 0) + 1
+            except Exception:
+                pass
+        except Exception as e:
+            _logger.error("[MIC] ❌ Callback-Fehler: %s", e)
+
+    def _microphone_loop(self) -> None:
+        """Liest Chunks aus dem Mikrofon und pusht sie in die Audio-Queue."""
+        import logging
+        import queue as _queue_module
+        logger = logging.getLogger("dragon")
+
+        # [FIX-v39] In kleinen Blöcken lesen und sammeln
+        native_rate = int(getattr(self, "_mic_native_rate", 16000) or 16000)
+        target_rate = 16000
+        chunk_seconds = float(getattr(self, "_mic_chunk_seconds", 5.0))
+        chunk_frames = int(getattr(self, "_mic_target_chunk_frames", native_rate * chunk_seconds))
+        small_block_frames = max(1, int(native_rate * 0.1))
+        _block_buffer = bytearray()
+
+        def _resample_to_16k(pcm_bytes: bytes) -> bytes:
+            """Resampled int16-PCM von native_rate auf 16000 Hz."""
+            if native_rate == target_rate:
+                return pcm_bytes
+            try:
+                import numpy as _np
+                data = _np.frombuffer(pcm_bytes, dtype=_np.int16)
+                if data.size == 0:
+                    return b""
+                # Lineare Interpolation (schnell, kein scipy nötig)
+                n_out = int(round(data.size * target_rate / native_rate))
+                if n_out <= 0:
+                    return b""
+                x_old = _np.linspace(0.0, 1.0, data.size, endpoint=False)
+                x_new = _np.linspace(0.0, 1.0, n_out, endpoint=False)
+                resampled = _np.interp(x_new, x_old, data.astype(_np.float32))
+                return resampled.astype(_np.int16).tobytes()
+            except Exception:
+                return pcm_bytes
+
+        logger.info(
+            "[MIC] 🎤 Loop gestartet (native=%d Hz → target=%d Hz, "
+            "chunk_frames=%d)",
+            native_rate, target_rate, chunk_frames,
+        )
+
+        try:
+            while not self._stop_event.is_set():
+                # [FIX-v39] Kleine Reads (100ms) bis chunk_frames erreicht
+                try:
+                    data, overflowed = self._mic_stream.read(small_block_frames)
+                except Exception as e:
+                    if self._stop_event.is_set():
+                        break
+                    logger.error("[MIC] ❌ read-Fehler: %s", e)
+                    break
+
+                if overflowed:
+                    self._mic_overflows += 1
+                    # [FIX-v52] Bei Overflow: nicht ignorieren, sondern Chunk
+                    #   trotzdem verarbeiten (wenn Daten da sind) + Warnung.
+                    #   PortAudio setzt overflowed wenn Callback zu spät kam –
+                    #   die Daten sind trotzdem gültig.
+                    _ov_cnt = self._mic_overflows
+                    if _ov_cnt <= 3 or _ov_cnt % 10 == 0:
+                        logger.warning(
+                            "[MIC] ⚠️ Audio-Overflow (total=%d) – "
+                            "Verarbeitung läuft trotzdem weiter",
+                            _ov_cnt,
+                        )
+                    # NICHT continue – wir verarbeiten die Daten
+                    if data is None or data.size == 0:
+                        continue
+
+                if data is None or data.size == 0:
+                    continue
+
+                _block_buffer.extend(data.tobytes())
+
+                # Noch nicht genug für einen Chunk? Weiter sammeln
+                if len(_block_buffer) < chunk_frames * 2:
+                    continue
+
+                chunk_bytes = bytes(_block_buffer)
+                _block_buffer.clear()
+
+                # [FIX-v38] Auf 16000 Hz resamplen (falls nötig)
+                try:
+                    chunk_bytes = _resample_to_16k(chunk_bytes)
+                except Exception:
+                    pass
+
+                self._mic_chunks_total += 1
+                self._mic_bytes_total += len(chunk_bytes)
+
+                # In bestehende Queue pushen (wie FFmpeg-Reader)
+                audio_queue = getattr(self, "_audio_queue", None) or getattr(self, "_raw_audio_queue", None)
+                if audio_queue is None:
+                    logger.error("[MIC] ❌ Keine Audio-Queue vorhanden")
+                    break
+
+                try:
+                    audio_queue.put(chunk_bytes, timeout=1.0)
+                except _queue_module.Full:
+                    logger.warning("[MIC] ⚠️ Audio-Queue voll – Chunk verworfen")
+                    continue
+
+                if self._mic_chunks_total % 10 == 0:
+                    logger.info(
+                        "[MIC] 📊 chunks=%d, bytes=%d, overflows=%d",
+                        self._mic_chunks_total,
+                        self._mic_bytes_total,
+                        self._mic_overflows,
+                    )
+        finally:
+            logger.info(
+                "[MIC] 🎤 Loop beendet (chunks=%d, bytes=%d, overflows=%d)",
+                self._mic_chunks_total,
+                self._mic_bytes_total,
+                self._mic_overflows,
+            )
+
+    def stop_microphone_processing(self, force: bool = False) -> bool:
+        """Stoppt die Mikrofon-Aufnahme sauber.
+
+        1. _stop_event setzen (Loop beendet sich)
+        2. sounddevice-Stream stoppen + schließen
+        3. stop_processing() aufrufen (Executors, Dispatcher)
+        """
+        import logging
+        logger = logging.getLogger("dragon")
+        logger.info("[MIC] 🎤 Mikrofon-Aufnahme wird gestoppt...")
+
+        # 1. Stop-Event setzen (Loop beendet sich beim nächsten read)
+        if hasattr(self, "_stop_event"):
+            self._stop_event.set()
+
+        # 2. Stream stoppen + schließen (in Thread, mit Timeout)
+        # [FIX-v43] abort()/close() können auf Linux hängen bleiben
+        #   (PortAudio blockiert in ALSA). Deshalb: in Thread + join(1s).
+        import threading as _thr43
+        _stream_ref = self._mic_stream
+        self._mic_stream = None
+        if _stream_ref is not None:
+            def _close_stream():
+                try:
+                    _stream_ref.abort()
+                except Exception as _e:
+                    logger.warning("[MIC] ⚠️ Stream-Abort-Fehler: %s", _e)
+                try:
+                    _stream_ref.close()
+                except Exception as _e:
+                    logger.warning("[MIC] ⚠️ Stream-Close-Fehler: %s", _e)
+
+            _t = _thr43.Thread(
+                target=_close_stream,
+                name="DW-MicClose",
+                daemon=True,
+            )
+            _t.start()
+            _t.join(timeout=1.0)
+            if _t.is_alive():
+                logger.warning(
+                    "[MIC] ⚠️ Stream-Close hängt (>1s) – Thread läuft im Hintergrund weiter"
+                )
+
+        # 3. Thread nur joinen, wenn er existiert (Callback-Modus hat keinen)
+        if self._mic_thread is not None and self._mic_thread.is_alive():
+            self._mic_thread.join(timeout=1.0)
+
+        self._mic_active = False
+        self._is_microphone = False
+
+        # 4. stop_processing aufrufen (Executors, Dispatcher, State → IDLE)
+        try:
+            if hasattr(self, "stop_processing"):
+                return self.stop_processing(force=force, timeout=3.0)
+        except Exception as e:
+            logger.warning("[MIC] ⚠️ stop_processing-Fehler: %s", e)
+
+        logger.info("[MIC] ✅ Mikrofon-Aufnahme gestoppt")
+        return True
+
+    # ══════════════════════════════════════════════════════════════════
+    # ENDE MIKROFON-UNTERSTÜTZUNG
+    # ══════════════════════════════════════════════════════════════════
 
     def stop_processing(
         self,
@@ -178803,6 +183069,11 @@ class AudioProcessor:
         import time
 
         logger = logging.getLogger("dragon")
+        # [FIX-v33] DIAG-PROCESSLOOP: ERROR → DEBUG
+        logger.debug(
+            f"[DIAG-PROCESSLOOP] _process_loop_enhanced AUFGERUFEN: "
+            f"url={url[:80]!r}"
+        )
         debug_level = getattr(self, "debug_level", 0)
 
         _loop_t0 = time.perf_counter()
@@ -179542,6 +183813,14 @@ class AudioProcessor:
         import psutil
 
         logger = logging.getLogger("dragon")
+        # [FIX-v33] DIAG-FFMPEGPROC auf DEBUG-Level (kein ERROR-Spam)
+        logger.debug(
+            f"[DIAG-FFMPEGPROC] _start_ffmpeg_process AUFGERUFEN: "
+            f"url={url[:80]!r}, "
+            f"audio_url={'None' if audio_url is None else audio_url[:60]!r}, "
+            f"is_live={is_live}, "
+            f"is_youtube={'youtube.com' in url.lower() or 'youtu.be' in url.lower()}"
+        )
         debug_level = getattr(self, "debug_level", 0)
         start_time = time.time()
         call_id = f"{int(start_time * 1000)}-{os.getpid()}"
@@ -179554,8 +183833,57 @@ class AudioProcessor:
             "_ffmpeg_emergency_attempts",
             0,
         )
+        # [FIX-v26] Stream-Health-Tracking (für GUI-Anzeige)
+        self._stream_health = {
+            "started_at": start_time,
+            "bytes_total": 0,
+            "chunks_total": 0,
+            "last_chunk_at": start_time,
+            "last_error": None,
+            "ytdlp_alive": True,
+            "ffmpeg_alive": True,
+            "platform_detected": None,
+        }
+        try:
+            _vl_h = url.lower() if url else ""
+            _health_platforms = (
+                ("youtube", ("youtube.com", "youtu.be")),
+                ("twitch", ("twitch.tv", "ttvnw.net")),
+                ("tiktok", ("tiktok.com", "tiktokcdn")),
+                ("kick", ("kick.com",)),
+                ("rumble", ("rumble.com",)),
+                ("facebook", ("facebook.com", "fb.watch")),
+                ("twitter", ("twitter.com", "x.com")),
+                ("instagram", ("instagram.com",)),
+                ("vimeo", ("vimeo.com",)),
+                ("dailymotion", ("dailymotion.com",)),
+            )
+            for _h_platform, _h_patterns in _health_platforms:
+                if any(_h_pat in _vl_h for _h_pat in _h_patterns):
+                    self._stream_health["platform_detected"] = _h_platform
+                    break
+        except Exception:
+            pass
 
         _is_local_source = self._is_local_file_url(url)
+
+        # ▼▼▼ [FIX audio_url-Fallback] audio_url=url bei HLS-URL ▼▼▼
+        if audio_url is None:
+            _url_l = url.lower()
+            if (
+                ".m3u8" in _url_l
+                or "ttvnw.net" in _url_l
+                or "googlevideo.com" in _url_l
+                or "manifest" in _url_l
+                or (url.startswith(("http://", "https://"))
+                    and any(ext in _url_l for ext in (".mp4", ".m4a", ".webm", ".ts")))
+            ):
+                audio_url = url
+                logger.error(
+                    f"[DIAG-FFMPEGPROC] 🔧 audio_url war None → "
+                    f"nutze url als audio_url (HLS erkannt): {url[:80]}"
+                )
+        # ▲▲▲ ENDE audio_url-Fallback ▲▲▲
 
         if debug_level >= 1:
             logger.debug("=" * 80)
@@ -179751,16 +184079,45 @@ class AudioProcessor:
                     max_attempts,
                 )
 
+            # [FIX-v26] Plattform-Erkennung erweitert
+            _live_pipe_platforms = (
+                "twitch.tv", "ttvnw.net",
+                "youtube.com", "youtu.be", "googlevideo.com",
+                "tiktok.com", "tiktokcdn.com", "tiktokv.com",
+                "kick.com", "kick.tv",
+                "rumble.com",
+                "facebook.com", "fb.watch",
+                "twitter.com", "x.com", "video.twimg.com",
+                "instagram.com", "cdninstagram.com",
+                "vimeo.com", "vimeocdn.com",
+                "dailymotion.com", "dmcdn.net",
+                "trovo.live", "dlive.tv", "odysee.com",
+            )
             _live_pipe_required = is_live and any(
-                _d in url_lower
-                for _d in (
-                    "kick.com",
-                    "twitch.tv",
-                    "rumble.com",
-                    "tiktok.com",
-                    "facebook.com",
-                    "fb.watch",
+                _d in url_lower for _d in _live_pipe_platforms
+            )
+            # [FIX-v36] TikTok-HLS auch ohne is_live → Pipe-Modus
+            #   (TikTok-HLS-URLs enthalten kein /live, brauchen aber Pipe)
+            _is_tiktok_v36 = (
+                "tiktok.com" in url_lower
+                or "tiktokcdn" in url_lower
+                or "tiktokv.com" in url_lower
+            )
+            if not _live_pipe_required and _is_tiktok_v36:
+                _live_pipe_required = True
+                logger.info(
+                    "[FFMPEG][FIX-v36] TikTok-HLS → Pipe-Modus erzwungen "
+                    "(is_live=%s, url=%s)",
+                    is_live, url_lower[:80],
                 )
+            # [FIX-v33] DIAG-ATTEMPT: ERROR → DEBUG
+            logger.debug(
+                f"[DIAG-ATTEMPT] Attempt {attempt}/{max_attempts}: "
+                f"is_live={is_live}, "
+                f"audio_url={'None' if audio_url is None else 'set'}, "
+                f"is_youtube={is_youtube}, "
+                f"_is_local_source={_is_local_source}, "
+                f"_live_pipe_required={_live_pipe_required}"
             )
             if _live_pipe_required:
                 if debug_level >= 2:
@@ -180207,15 +184564,27 @@ class AudioProcessor:
         cancel_event: threading.Event | None = None,
         **kwargs,
     ) -> subprocess.Popen | None:
-        """Startet FFmpeg direkt mit einer Audio-URL."""
+        """Startet FFmpeg direkt mit einer Audio-URL.
+
+        Header-Handling:
+          - User-Agent: moderner Chrome (für alle Plattformen)
+          - Referer/Origin: plattformspezifisch (YouTube / Twitch / TikTok)
+          - Header werden als EIN -headers-Argument übergeben (FFmpeg-Regel:
+            mehrere -headers überschreiben sich gegenseitig)
+          - \\r\\n ist Pflicht-Trenner und -Abschluss
+        """
         import contextlib
         import inspect
         import logging
+        import queue  # ▼ BUGFIX: wird in _direct_reader_loop verwendet (except queue.Full)
         import select
         import subprocess
         import threading
         import time
 
+        # logger MUSS vor allen logger-Aufrufen zugewiesen sein – sonst
+        # UnboundLocalError (Python behandelt die Variable funktionsweit
+        # als lokal, sobald sie irgendwo zugewiesen wird).
         logger = logging.getLogger("dragon")
         debug_level = getattr(self, "debug_level", 0)
         extraction_id = f"{int(time.time() * 1000)}"
@@ -180246,6 +184615,13 @@ class AudioProcessor:
         output_queue = kwargs.get("output_queue")
         video_url = kwargs.get("video_url", "") or kwargs.get("url", "")
         is_live = kwargs.get("is_live", False)
+
+        # [FIX-v33] DIAG-2-CORRECT: ERROR → DEBUG
+        logger.debug(
+            f"[DIAG-2-CORRECT] _start_ffmpeg_direct AUFGERUFEN: "
+            f"audio_url={audio_url[:80]!r}, is_live={is_live}, "
+            f"register_in_manager={register_in_manager}"
+        )
         for _collision_key in ("video_url", "url", "output_queue", "is_live"):
             kwargs.pop(_collision_key, None)
 
@@ -180340,20 +184716,60 @@ class AudioProcessor:
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) "
                     "Chrome/135.0.0.0 Safari/537.36",
-                    "-headers",
-                    "Referer: https://www.youtube.com/",
-                    "-reconnect",
-                    "1",
-                    "-reconnect_streamed",
-                    "1",
-                    "-reconnect_at_eof",
-                    "1",
-                    "-reconnect_delay_max",
-                    "30",
-                    "-probesize",
-                    "5M",
-                    "-analyzeduration",
-                    "5M",
+                ],
+            )
+
+            # ▼▼▼ Plattform-spezifische HTTP-Header (Twitch-403-Fix) ▼▼▼
+            #   Twitch/CloudFront: braucht Referer + Origin, sonst 403.
+            #   YouTube/googlevideo: braucht Referer youtube.com.
+            #   TikTok: braucht Referer + Origin tiktok.com.
+            #   Default: keine Header (manche CDNs lehnen fremde Referer ab).
+            #
+            #   FFmpeg-Regel: -headers darf nur EINMAL vorkommen – mehrere
+            #   -headers-Aufrufe überschreiben sich gegenseitig. Alle Header
+            #   werden in EINEM String mit \r\n-Trenner zusammengefasst.
+            #   Das abschließende \r\n ist zwingend erforderlich.
+            _url_lower = audio_url.lower()
+            _header_lines: list[str] = []
+            _platform = "generic"
+            if (
+                "youtube.com" in _url_lower
+                or "youtu.be" in _url_lower
+                or "googlevideo.com" in _url_lower
+            ):
+                _header_lines.append("Referer: https://www.youtube.com/")
+                _platform = "youtube"
+            elif "twitch.tv" in _url_lower or "ttvnw.net" in _url_lower:
+                _header_lines.append("Referer: https://www.twitch.tv/")
+                _header_lines.append("Origin: https://www.twitch.tv")
+                _platform = "twitch"
+            elif "tiktok.com" in _url_lower or "tiktokcdn" in _url_lower:
+                _header_lines.append("Referer: https://www.tiktok.com/")
+                _header_lines.append("Origin: https://www.tiktok.com")
+                _platform = "tiktok"
+
+            if _header_lines:
+                _headers_value = "\r\n".join(_header_lines) + "\r\n"
+                ffmpeg_cmd.extend(["-headers", _headers_value])
+                logger.debug(
+                    f"[FFMPEG-DIRECT-{extraction_id}] 🍪 Header gesetzt "
+                    f"(platform={_platform}, {len(_header_lines)} Zeile(n))",
+                )
+            else:
+                logger.debug(
+                    f"[FFMPEG-DIRECT-{extraction_id}] ℹ️ Keine plattform-"
+                    f"spezifischen Header (platform=generic)",
+                )
+            # ▲▲▲ ENDE Header-Setup ▲▲▲
+
+            ffmpeg_cmd.extend(
+                [
+                    "-reconnect", "1",
+                    "-reconnect_streamed", "1",
+                    "-reconnect_at_eof", "1",
+                    "-reconnect_delay_max", "30",
+                    "-probesize", "5M",
+                    "-analyzeduration", "5M",
                 ],
             )
 
@@ -180447,6 +184863,7 @@ class AudioProcessor:
 
         time.sleep(0.3)
         stderr_data = ""
+        # [FIX-v13] stderr lesen + auf ERROR loggen (Diagnose)
         if ff_proc.stderr:
             ready, _, _ = select.select([ff_proc.stderr], [], [], 0.5)
             if ready:
@@ -180588,7 +185005,12 @@ class AudioProcessor:
                         "url": video_url,
                         "video_url": video_url,
                         "is_live": is_live,
-                        "start_reader": not _is_local_source,
+                        # [FIX-v9] start_reader: FFmpegManager-Reader
+                        # vermeiden, wenn der Inline-Reader läuft
+                        "start_reader": False,  # _is_local_source-Fall hat eigenen Reader
+                        # [FIX-v32] pipe_mode=True – Health-Check prüft dann
+                        #   chunks_processed/bytes_read-Wachstum
+                        "pipe_mode": True,
                     }
                     for key, value in param_map.items():
                         if key in params:
@@ -180598,6 +185020,82 @@ class AudioProcessor:
                         f"[FFMPEG-DIRECT-{extraction_id}] 🔄 Registriere mit: "
                         f"{args_to_pass}",
                     )
+                    # ▼▼▼ [FIX-v9-DIAG] Vollständiger State vor register_process ▼▼▼
+                    try:
+                        _diag_ap = self
+                        _diag_attrs = [
+                            "audio_processor", "_audio_processor",
+                            "_dispatcher", "_dispatcher_thread", "_dispatcher_queue",
+                            "_raw_audio_queue", "_queue", "_dispatcher_started",
+                            "_transcription_callback", "_state"
+                        ]
+                        _diag_vals = {}
+                        for _attr in _diag_attrs:
+                            try:
+                                _val = getattr(_diag_ap, _attr, "<<missing>>")
+                                if callable(_val) and _attr.endswith("_queue"):
+                                    _diag_vals[_attr] = "<method>"
+                                elif _val is None:
+                                    _diag_vals[_attr] = "None"
+                                elif isinstance(_val, (int, float, str, bool)):
+                                    _diag_vals[_attr] = _val
+                                else:
+                                    _diag_vals[_attr] = f"<{type(_val).__name__} id={id(_val)}>"
+                            except Exception as _e:
+                                _diag_vals[_attr] = f"<<error: {_e}>>"
+                        logger.error(
+                            f"[FFMPEG-DIRECT-{extraction_id}] [FIX-v9-DIAG] "
+                            f"State-Dump: {_diag_vals}"
+                        )
+                    except Exception as _diag_e:
+                        logger.error(
+                            f"[FFMPEG-DIRECT-{extraction_id}] [FIX-v9-DIAG] "
+                            f"State-Dump Fehler: {_diag_e}"
+                        )
+                    # ▲▲▲ ENDE FIX-v9-DIAG ▲▲▲
+
+                    # ▼▼▼ [FIX-v8a] FFmpegManager.audio_processor + Dispatcher-Queue ▼▼▼
+                    try:
+                        _ap_self = self
+                        _fm_ap = getattr(ffmpeg_manager, "audio_processor", None)
+                        logger.error(
+                            f"[FFMPEG-DIRECT-{extraction_id}] 🔧 Vor register: "
+                            f"fm.ap={'None' if _fm_ap is None else str(id(_fm_ap))}, "
+                            f"self={id(_ap_self)}, "
+                            f"output_queue={'None' if output_queue is None else str(id(output_queue))}"
+                        )
+                        if _fm_ap is None:
+                            ffmpeg_manager.audio_processor = _ap_self
+                            ffmpeg_manager._audio_processor = _ap_self
+                            logger.error(
+                                f"[FFMPEG-DIRECT-{extraction_id}] 🔧 INJIZIERT: "
+                                f"ffmpeg_manager.audio_processor = self (id={id(_ap_self)})"
+                            )
+                        _disp = getattr(_ap_self, "_dispatcher", None)
+                        if _disp is None:
+                            logger.error(
+                                f"[FFMPEG-DIRECT-{extraction_id}] ⚠️ _dispatcher=None auf ap – "
+                                f"Queue-Verbindung wird scheitern!"
+                            )
+                        else:
+                            if getattr(_disp, "_queue", None) is not output_queue:
+                                _disp._queue = output_queue
+                                logger.error(
+                                    f"[FFMPEG-DIRECT-{extraction_id}] 🔧 dispatcher._queue = output_queue "
+                                    f"(id={id(output_queue)})"
+                                )
+                            if getattr(_disp, "_raw_audio_queue", None) is not output_queue:
+                                _disp._raw_audio_queue = output_queue
+                        if getattr(_ap_self, "_raw_audio_queue", None) is not output_queue:
+                            _ap_self._raw_audio_queue = output_queue
+                            logger.error(
+                                f"[FFMPEG-DIRECT-{extraction_id}] 🔧 ap._raw_audio_queue = output_queue"
+                            )
+                    except Exception as _fix_e:
+                        logger.error(
+                            f"[FFMPEG-DIRECT-{extraction_id}] ⚠️ Fix-Fehler: {_fix_e}"
+                        )
+                    # ▲▲▲ ENDE FIX-v8a ▲▲▲
                     result = ffmpeg_manager.register_process(**args_to_pass)
                     logger.debug(
                         f"[FFMPEG-DIRECT-{extraction_id}] ✅ Registrierung "
@@ -180724,11 +185222,37 @@ class AudioProcessor:
                         _direct_reader_stats["chunks"] += 1
                     except Exception:
                         pass
+                # [FIX-v30] Finale Reader-Diagnose
+                try:
+                    # [FIX-v34] Reader-Ende-Diagnose: ERROR → DEBUG
+                    logger.debug(
+                        "[PIPE][%s][FIX-v30] 📊 Reader-Ende: "
+                        "read_calls=%d, bytes_total=%d, "
+                        "chunks_flushed=%d, "
+                        "errors=%d, drops=%d, "
+                        "ff_proc.poll=%s, yt_proc.poll=%s",
+                        call_id, _v30_read_calls, _v30_bytes_total,
+                        reader_stats.get("flushed_chunks", 0),
+                        _v30_read_errors,
+                        reader_stats.get("drops", 0),
+                        ff_proc.poll() if ff_proc else "?",
+                        yt_proc.poll() if yt_proc else "?",
+                    )
+                except Exception:
+                    pass
                 with contextlib.suppress(Exception):
                     if ff_proc.stdout is not None:
                         ff_proc.stdout.close()
                 _dur = time.monotonic() - _direct_reader_stats["start"]
                 _rate = _direct_reader_stats["bytes"] / _dur if _dur > 0 else 0.0
+                with contextlib.suppress(Exception):
+                    if not hasattr(self, "_direct_reader_stats_by_pid"):
+                        self._direct_reader_stats_by_pid = {}
+                    self._direct_reader_stats_by_pid[_direct_reader_process_id] = {
+                        "flushed_chunks": _direct_reader_stats["chunks"],
+                        "bytes": _direct_reader_stats["bytes"],
+                        "read_errors": _direct_reader_stats["read_errors"],
+                    }
                 logger.info(
                     "[FFMPEG-DIRECT-%s] 📖 Reader beendet: chunks=%d, "
                     "bytes=%d, duration=%.1fs, rate=%.0f B/s, read_errors=%d",
@@ -181875,6 +186399,10 @@ class AudioProcessor:
         import time
 
         logger = logging.getLogger("dragon")
+        logger.error(
+            f"[DIAG-3a] _start_pipe_mode AUFGERUFEN: "
+            f"is_live={is_live}, platform={platform!r}"
+        )
         debug_level = getattr(self, "debug_level", 0)
 
         _start_t0 = time.perf_counter()
@@ -182503,7 +187031,7 @@ class AudioProcessor:
                 is_youtube=is_youtube,
                 normal_ending_event=normal_ending_event,
                 process_id=process_id,
-                reader_timeout=30.0,
+                reader_timeout=60.0,  # [FIX-v18] war 30.0 (Live-Stream braucht länger)
                 reader_max_retries=5,
             )
 
@@ -193783,6 +198311,15 @@ class WhisperLayoutManager:
 
         self.create_compact_control_panel(input_frame)
 
+        # [FIX-v37b] Mikrofon-Steuerung (MicLive-Button + Geräteauswahl)
+        try:
+            if hasattr(self.gui_ref, "_build_microphone_controls"):
+                self.gui_ref._build_microphone_controls(input_frame)
+            else:
+                logger.warning("Mikrofon-Steuerung: _build_microphone_controls fehlt")
+        except Exception as _mic_e:
+            logger.warning("Mikrofon-Steuerung konnte nicht erstellt werden: %s", _mic_e)
+
         gui.text_container = tk.Frame(self.root, bg=theme.BG_PRIMARY)
         self.create_text_areas()
 
@@ -194080,25 +198617,56 @@ class WhisperLayoutManager:
             )
 
         gui.model_var = tk.StringVar(value=_default_model)
+        # ▼ NEU — Display-Var für lesbare Anzeige, ID bleibt in model_var
+        _display_values, _display_to_id = get_model_display_entries()
+        _id_to_display = {
+            v: k for k, v in _display_to_id.items() if v
+        }
+        gui._model_display_to_id = _display_to_id
+        gui._model_id_to_display = _id_to_display
+        gui._model_display_var = tk.StringVar()
+        _initial_display = _id_to_display.get(_default_model, _default_model)
+        gui._model_display_var.set(_initial_display)
+        gui._last_valid_model_display = _initial_display
+
         gui.model_combo = ttk.Combobox(
             model_frame,
-            textvariable=gui.model_var,
-            values=Config.WHISPER_MODELS,
+            textvariable=gui._model_display_var,
+            values=_display_values,
             style="Dark.TCombobox",
             state="readonly",
+            width=35,
         )
         gui.model_combo.pack(fill="x", expand=True)
+
+        def _enlarge_model_dropdown(_combo=gui.model_combo):
+            """Verbreitert die aufgeklappte Dropdown-Liste auf 70 Zeichen."""
+            with contextlib.suppress(Exception):
+                _pd = _combo.tk.call("ttk::combobox::PopdownWindow", _combo)
+                _lb = f"{_pd}.f.l"
+                _combo.tk.call(_lb, "configure", "-width", "70")
+
+        gui.model_combo.configure(postcommand=_enlarge_model_dropdown)
         ToolTip(
             gui.model_combo,
             "Whisper-Modell wählen.\n"
-            "Größere Modelle sind genauer, benötigen aber mehr GPU-Speicher.",
+            "Größere Modelle sind genauer, benötigen aber mehr GPU-Speicher.\n"
+            "Fine-Tunes sind auf bestimmte Sprachen spezialisiert.",
         )
 
         if getattr(gui, "demo_mode", False):
             gui.model_combo.config(state="disabled")
             gui.model_var.set("dummy (Demo)")
+            gui._model_display_var.set("dummy (Demo)")
+            gui._last_valid_model_display = "dummy (Demo)"
         elif _default_model:
             gui.model_var.set(_default_model)
+            gui._model_display_var.set(
+                _id_to_display.get(_default_model, _default_model)
+            )
+            gui._last_valid_model_display = _id_to_display.get(
+                _default_model, _default_model,
+            )
 
         if DEBUG_LEVEL >= 3:
             _logger.debug(
@@ -194524,7 +199092,34 @@ class WhisperLayoutManager:
             "chronologische Transkription mit Zeitstempeln.",
         )
 
-        gui.model_combo.bind("<<ComboboxSelected>>", gui.on_model_change)
+        def _on_model_display_selected(event, _gui=gui):
+            """Display-Name → echte Modell-ID → on_model_change."""
+            _display = (_gui._model_display_var.get() or "").strip()
+            _real_id = _gui._model_display_to_id.get(_display, _display)
+            if not _real_id:
+                # Group-Trenner wurde geklickt — zurücksetzen
+                _prev = getattr(_gui, "_last_valid_model_display", "")
+                if _prev:
+                    _gui._model_display_var.set(_prev)
+                return
+            _gui._last_valid_model_display = _display
+            if (_gui.model_var.get() or "").strip() != _real_id:
+                _gui.model_var.set(_real_id)
+            _gui.on_model_change(event)
+
+        gui.model_combo.bind("<<ComboboxSelected>>", _on_model_display_selected)
+
+        def _on_model_var_changed(*_args, _gui=gui):
+            """Externe model_var-Änderungen → Display-Var sync."""
+            _real = (_gui.model_var.get() or "").strip()
+            if not _real:
+                return
+            _display = _gui._model_id_to_display.get(_real, _real)
+            if _gui._model_display_var.get() != _display:
+                _gui._model_display_var.set(_display)
+                _gui._last_valid_model_display = _display
+
+        gui.model_var.trace_add("write", _on_model_var_changed)
 
         if DEBUG_LEVEL >= 3:
             _logger.debug(
