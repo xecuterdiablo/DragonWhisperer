@@ -8170,8 +8170,85 @@ class FastLazyLoader:
         return torch
 
     @classmethod
+    def _ensure_tokenizers_compat(cls) -> bool:
+        """[FIX-v67] tokenizers 1.0+ Kompatibilitäts-Shim.
+
+        tokenizers 1.0 (15.12.2026) hat encode/decode/token_to_id von
+        Tokenizer nach Tokenizer.compile() verschoben. Faster-whisper ruft
+        token_to_id() direkt auf dem Tokenizer-Objekt -> AttributeError.
+        Dieser Shim patcht die Klasse einmalig.
+        """
+        try:
+            import tokenizers as _tok
+            _ver = tuple(int(x) for x in _tok.__version__.split(".")[:2])
+            if _ver < (1, 0):
+                return False
+
+            _T = _tok.Tokenizer
+            if hasattr(_T, "token_to_id"):
+                return False
+
+            _orig_init = _T.__init__
+
+            def _patched_init(self, *a, **kw):
+                _orig_init(self, *a, **kw)
+                try:
+                    self._dw_compiled = self.compile()
+                except Exception:
+                    self._dw_compiled = None
+
+            def _get_c(self):
+                c = getattr(self, "_dw_compiled", None)
+                if c is None:
+                    try:
+                        c = self.compile()
+                        self._dw_compiled = c
+                    except Exception:
+                        return None
+                return c
+
+            def _token_to_id(self, token):
+                c = _get_c(self)
+                return c.token_to_id(token) if c else None
+
+            def _id_to_token(self, idx):
+                c = _get_c(self)
+                return c.id_to_token(idx) if c else None
+
+            try:
+                _T.__init__ = _patched_init
+                _T.token_to_id = _token_to_id
+                _T.id_to_token = _id_to_token
+                cls._logger.warning(
+                    "⚠️ [FIX-v67] tokenizers %s Shim aktiviert "
+                    "(token_to_id/id_to_token via compile())",
+                    _tok.__version__,
+                )
+                return True
+            except TypeError:
+                # Rust-Klasse verbietet setattr -> faster_whisper Wrapper patchen
+                try:
+                    from faster_whisper.tokenizer import Tokenizer as _FWTok
+                    if not hasattr(_FWTok, "token_to_id"):
+                        _FWTok.token_to_id = lambda self, token: (
+                            self.tokenizer.compile().token_to_id(token)
+                            if hasattr(self.tokenizer, "compile") else None
+                        )
+                    cls._logger.warning(
+                        "⚠️ [FIX-v67] tokenizers %s Shim via faster_whisper-Wrapper",
+                        _tok.__version__,
+                    )
+                    return True
+                except Exception:
+                    return False
+        except Exception:
+            return False
+
+    @classmethod
     def _load_faster_whisper(cls) -> Any:
         os.environ.setdefault("CT2_VERBOSE", "0")
+        # [FIX-v67] Kompatibilitäts-Shim VOR dem Import (tokenizers 1.0+)
+        cls._ensure_tokenizers_compat()
         from faster_whisper import WhisperModel
 
         if cls._logger.isEnabledFor(logging.DEBUG):
@@ -22595,9 +22672,59 @@ class GoogleTranslationEngine(BaseCachedTranslationEngine):
                 google_available = False
 
         if _google_circuit_open:
+            # [FIX-v71] Circuit-Breaker trennt nicht mehr Direct von Deep.
+            # Wenn Direct 429 bekommt (translate.google.com), kann Deep
+            # (deep_translator.GoogleTranslator, anderer Endpoint) trotzdem
+            # funktionieren. Deep-Fallback einmal versuchen.
             logger.debug(
-                "[TRANSLATE] Google-Circuit-Breaker offen – überspringe Google"
+                "[TRANSLATE] Google-Circuit-Breaker offen – versuche Deep-Fallback"
             )
+            try:
+                _deep_ok_v71 = False
+                with self._lock:
+                    _now_v71 = time.time()
+                    if (
+                        self._deep_translator_enabled
+                        and self._deep_disabled_until <= _now_v71
+                    ):
+                        _deep_ok_v71 = True
+                if _deep_ok_v71 and (
+                    cancel_event is None or not cancel_event.is_set()
+                ):
+                    _attempted.append("google-deep-circuit-fallback")
+                    _dr_v71 = self._call_deep_translator(
+                        text, src, target, cancel_event
+                    )
+                    if _dr_v71:
+                        # Deep OK -> Circuit sofort schliessen (Direct darf wieder)
+                        with self._lock:
+                            self._google_circuit_open_until = 0.0
+                            self._google_consecutive_failures = 0
+                            self._google_success_streak = 0
+                        try:
+                            self._record_google_success()
+                            self._bump_metric("deep_translator_used")
+                        except Exception:
+                            pass
+                        logger.info(
+                            "[TRANSLATE] ✅ Deep-Fallback bei offenem Circuit OK – "
+                            "Circuit geschlossen (naechster Request darf Direct)"
+                        )
+                        return _dr_v71
+                    else:
+                        # Deep auch fehlgeschlagen -> Circuit bleibt offen
+                        # Rate-Limiter weiter drosseln
+                        try:
+                            self._record_google_failure(
+                                "deep-circuit-fallback-failed"
+                            )
+                        except Exception:
+                            pass
+            except Exception as _dfe_v71:
+                logger.debug(
+                    "[TRANSLATE] Deep-Fallback bei offenem Circuit Fehler: %s",
+                    _dfe_v71,
+                )
 
         if google_available:
             use_direct = False
@@ -26265,6 +26392,22 @@ class ArgosTranslateEngine(BaseCachedTranslationEngine):
             return None, None
 
         try:
+            # [FIX-v72] PyTorch 2.6+ weights_only=True Default bricht
+            # Stanza 1.10.1 (Argos-Abhaengigkeit). combined.pt ist ein
+            # altes pickle-Format (vor PyTorch 1.6). Patch: weights_only
+            # =False erzwingen. Vertrauenswuerdige Quelle (Argos-Paket).
+            try:
+                import torch as _torch_v72
+                if not getattr(_torch_v72, "_dw_torch_load_patched", False):
+                    _orig_load_v72 = _torch_v72.load
+                    def _patched_load_v72(f, *a, **kw):
+                        if "weights_only" not in kw:
+                            kw["weights_only"] = False
+                        return _orig_load_v72(f, *a, **kw)
+                    _torch_v72.load = _patched_load_v72
+                    _torch_v72._dw_torch_load_patched = True
+            except Exception:
+                pass
             from argostranslate import package, translate
 
             self._translate_module = translate
@@ -26366,6 +26509,22 @@ class ArgosTranslateEngine(BaseCachedTranslationEngine):
                     log_debug("translate", "Argos: argostranslate nicht installiert")
                 return
 
+            # [FIX-v72] PyTorch 2.6+ weights_only=True Default bricht
+            # Stanza 1.10.1 (Argos-Abhaengigkeit). combined.pt ist ein
+            # altes pickle-Format (vor PyTorch 1.6). Patch: weights_only
+            # =False erzwingen. Vertrauenswuerdige Quelle (Argos-Paket).
+            try:
+                import torch as _torch_v72
+                if not getattr(_torch_v72, "_dw_torch_load_patched", False):
+                    _orig_load_v72 = _torch_v72.load
+                    def _patched_load_v72(f, *a, **kw):
+                        if "weights_only" not in kw:
+                            kw["weights_only"] = False
+                        return _orig_load_v72(f, *a, **kw)
+                    _torch_v72.load = _patched_load_v72
+                    _torch_v72._dw_torch_load_patched = True
+            except Exception:
+                pass
             from argostranslate import package, translate
 
             self._translate_module = translate
@@ -94556,6 +94715,10 @@ class InstallDependencyDialog(BaseDialog):
         "grpcio",
         "lxml",
         "cryptography",
+        # [FIX-v67] tokenizers 1.0 (15.12.2026) brach API — token_to_id weg.
+        # Blacklist: Update-Button zieht nicht auf 1.0. Frische Installation
+        # via Pre-Flight + Shim (Patch 16b).
+        "tokenizers",
         "numpy",
         "scipy",
         "pandas",
@@ -94589,7 +94752,9 @@ class InstallDependencyDialog(BaseDialog):
 
     PACKAGE_GROUPS: ClassVar[dict[str, frozenset[str]]] = {
         "basis": frozenset({"numpy", "psutil", "pydantic", "pydantic-core"}),
-        "transkription": frozenset({"torch", "faster-whisper"}),
+        # [FIX-v67] tokenizers explizit: transitive faster-whisper-Dependency
+        # die bei API-Bruch (1.0) den ganzen Transkriptions-Pfad killt.
+        "transkription": frozenset({"torch", "faster-whisper", "tokenizers"}),
         "translation": frozenset({"deep-translator", "argos-translate"}),
         "signal": frozenset({"scipy", "noisereduce"}),
         "tts": frozenset({"dimits", "pathvalidate"}),
@@ -94647,6 +94812,8 @@ class InstallDependencyDialog(BaseDialog):
         "nltk": "nltk",
         "yt-dlp-ejs": "yt_dlp_ejs",
         "deno": "deno",
+        # [FIX-v67] tokenizers Modul-Map (Version in GUI sichtbar)
+        "tokenizers": "tokenizers",
     }
 
     SYSTEM_PACKAGES: ClassVar[dict[str, dict[str, str]]] = {
@@ -117430,7 +117597,7 @@ class DragonWhispererGUI:
                             except Exception:
                                 pass
 
-                            _logger.warning(
+                            _logger.debug(
                                 "🔍 [COMBO-EVENT-LANG] gefeuert: "
                                 "lang_var=%r, combo.get()=%r, "
                                 "combo.current()=%r, target_language=%r",
@@ -117448,7 +117615,7 @@ class DragonWhispererGUI:
                                 ),
                             )
                         except Exception as _e:
-                            _logger.warning(
+                            _logger.debug(
                                 "🔍 [COMBO-EVENT-LANG] Fehler: %s",
                                 _e,
                             )
@@ -147389,6 +147556,58 @@ class StreamHandler:
                 timeout_timer.cancel()
                 _log("⏱️ Stream-Timeout-Timer gecancelt", level=3)
 
+            # [FIX-v70] SIGTERM in headless: finally runs BEFORE reader/dispatcher
+            # finish their last chunk -> stale counter snapshot (chunks_reader=22
+            # vs actual 36). Join briefly (max ~4s total) so counters reflect
+            # true end state.
+            try:
+                import time as _t_v70, threading as _thr_v70
+                _deadline_v70 = _t_v70.monotonic() + 4.0
+                _cur_v70 = _thr_v70.current_thread()
+                _to_wait = []
+                _objs = [self]
+                if state is not None:
+                    _objs.append(state)
+                    _sap = getattr(state, "ap", None)
+                    if _sap is not None:
+                        _objs.append(_sap)
+                        _sfm = getattr(_sap, "ffmpeg_manager", None)
+                        if _sfm is not None:
+                            _objs.append(_sfm)
+                try:
+                    _gap_v70 = (
+                        self._get_ap()
+                        if callable(getattr(self, "_get_ap", None))
+                        else None
+                    )
+                    if _gap_v70 is not None and _gap_v70 not in _objs:
+                        _objs.append(_gap_v70)
+                except Exception:
+                    pass
+                for _o in _objs:
+                    for _attr in ("_reader_thread", "_dispatcher_thread"):
+                        try:
+                            _t = getattr(_o, _attr, None)
+                            if (
+                                _t is not None
+                                and _t is not _cur_v70
+                                and _t.is_alive()
+                                and _t not in _to_wait
+                            ):
+                                _to_wait.append(_t)
+                        except Exception:
+                            pass
+                for _t in _to_wait:
+                    _rem = _deadline_v70 - _t_v70.monotonic()
+                    if _rem <= 0.05:
+                        break
+                    try:
+                        _t.join(timeout=min(2.0, _rem))
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
             if (
                 not normal_ending_event.is_set()
                 and state
@@ -147572,6 +147791,68 @@ class StreamHandler:
                                 )
                 except Exception:
                     pass
+
+            # [FIX-v68] Kill-Race-Fallback: Bei User-Stop mid-stream werden
+            # die Final-Writes der Reader-/Dispatcher-Loops nicht ausgefuehrt
+            # -> _reader_stats[pid] bleibt leer -> _chunks_reader = -1.
+            # Die Live-Counter (_inline_reader_chunks, _chunk_counter,
+            # _dispatcher_chunk_counter) sind waehrend des Loops aktualisiert
+            # worden und ueberleben den Kill.
+            # [FIX-v68b] Condition-Fix: 0 ist sentinel-wuerdig (nicht nur -1).
+            # _dispatcher_chunk_counter=0 heisst "initialisiert aber nicht
+            # inkrementiert" — gleiche Behandlung wie -1.
+            if _chunks_reader < 0 or _chunks_disp <= 0:
+                try:
+                    _fb_ap = None
+                    _getter = getattr(self, "_get_ap", None)
+                    if callable(_getter):
+                        _fb_ap = _getter()
+                    if _fb_ap is None and state is not None:
+                        _fb_ap = getattr(state, "ap", None)
+                    if _fb_ap is None and _ap_ref is not None:
+                        _fb_ap = _ap_ref
+                    if _fb_ap is not None:
+                        if _chunks_reader < 0:
+                            _live_r = int(
+                                getattr(_fb_ap, "_inline_reader_chunks", -1)
+                            )
+                            if _live_r > 0:
+                                _chunks_reader = _live_r
+                                _log(
+                                    f"🔧 [FIX-v68] chunks_reader via "
+                                    f"_inline_reader_chunks={_live_r}",
+                                    level=2,
+                                )
+                            else:
+                                _alt_r = int(
+                                    getattr(_fb_ap, "_chunk_counter", -1)
+                                )
+                                if _alt_r > 0:
+                                    _chunks_reader = _alt_r
+                                    _log(
+                                        f"🔧 [FIX-v68] chunks_reader via "
+                                        f"_chunk_counter={_alt_r}",
+                                        level=2,
+                                    )
+                        if _chunks_disp < 0:
+                            _live_d = int(
+                                getattr(
+                                    _fb_ap,
+                                    "_dispatcher_chunk_counter",
+                                    -1,
+                                )
+                            )
+                            if _live_d > 0:
+                                _chunks_disp = _live_d
+                                _log(
+                                    f"🔧 [FIX-v68] chunks_disp via "
+                                    f"_dispatcher_chunk_counter={_live_d}",
+                                    level=2,
+                                )
+                except Exception as _fb_err:
+                    logger.debug(
+                        "[FIX-v68] Fallback-Fehler: %s", _fb_err
+                    )
 
             if _chunks_pinfo <= 0 and _chunks_reader > 0:
                 _chunks_pinfo = _chunks_reader
@@ -159798,6 +160079,11 @@ class AudioProcessor:
                         lambda f: self._modify_pending_tasks(-1, reason="task_done"),
                     )
                     processed_items += 1
+                    # [FIX-v69] Dispatcher-Counter live inkrementieren
+                    try:
+                        self._dispatcher_chunk_counter = processed_items
+                    except Exception:
+                        pass
                     self._last_progress_time = time.monotonic()
                 else:
                     if debug_level >= 3:
@@ -198940,7 +199226,7 @@ class WhisperLayoutManager:
                 except Exception:
                     pass
 
-                _logger.warning(
+                _logger.debug(
                     "🔍 [COMBO-EVENT-LANG] gefeuert: "
                     "lang_var=%r, combo.get()=%r, combo.current()=%r, "
                     "value_at_current=%r, target_language=%r",
@@ -198951,7 +199237,7 @@ class WhisperLayoutManager:
                     getattr(gui, "target_language", None),
                 )
             except Exception as _e:
-                _logger.warning(
+                _logger.debug(
                     "🔍 [COMBO-EVENT-LANG] Fehler: %s",
                     _e,
                     exc_info=DEBUG_LEVEL >= 4,
@@ -198965,14 +199251,14 @@ class WhisperLayoutManager:
 
         def _on_combo_focus_in(event: tk.Event) -> None:
             with contextlib.suppress(Exception):
-                _logger.warning(
+                _logger.debug(
                     "🔍 [COMBO-FOCUS] FocusIn: widget=%s",
                     str(event.widget)[:60],
                 )
 
         def _on_combo_focus_out(event: tk.Event) -> None:
             with contextlib.suppress(Exception):
-                _logger.warning(
+                _logger.debug(
                     "🔍 [COMBO-FOCUS] FocusOut: widget=%s, lang_var=%r",
                     str(event.widget)[:60],
                     gui.lang_var.get() if getattr(gui, "lang_var", None) else None,
@@ -202772,6 +203058,18 @@ class AdvancedSettings:
             data["_version"] = CURRENT_SETTINGS_VERSION
         _mark("migration", _p0)
 
+        # [FIX-v75] Config-Felder aus JSON extrahieren (vor valid_field_names-
+        # Filter, sonst als "unbekannt" geloggt + beim naechsten Save verworfen).
+        _config_values_v75: dict[str, Any] = {}
+        for _cfg_key_v75 in (
+            "ENABLE_TIMED_TRANSCRIPTIONS",
+            "ENABLE_TIMED_TRANSLATIONS",
+            "SUBTITLE_BUFFER_SIZE",
+            "MIN_TEXT_LENGTH",
+        ):
+            if _cfg_key_v75 in data:
+                _config_values_v75[_cfg_key_v75] = data.pop(_cfg_key_v75)
+
         chunk_duration_val = data.pop("chunk_duration", None)
 
         _p0 = time.perf_counter()
@@ -202983,6 +203281,29 @@ class AdvancedSettings:
         if chunk_duration_val is not None:
             with suppress(ValueError, TypeError):
                 instance.chunk_duration = float(chunk_duration_val)
+
+        # [FIX-v75] Config-Felder auf instance.config setzen (Symmetrie zu
+        # to_dict). Typ-Konvertierung je nach Config-Feld-Typ.
+        if _config_values_v75:
+            _cfg_obj_v75 = getattr(instance, "config", None)
+            if _cfg_obj_v75 is not None:
+                for _cfg_key_v75, _cfg_val_v75 in _config_values_v75.items():
+                    try:
+                        _cur_v75 = getattr(_cfg_obj_v75, _cfg_key_v75, None)
+                        if isinstance(_cur_v75, bool):
+                            if isinstance(_cfg_val_v75, bool):
+                                pass
+                            elif isinstance(_cfg_val_v75, str):
+                                _cfg_val_v75 = _cfg_val_v75.lower() in ("1", "true", "yes")
+                            else:
+                                _cfg_val_v75 = bool(_cfg_val_v75)
+                        elif isinstance(_cur_v75, int) and not isinstance(_cur_v75, bool):
+                            _cfg_val_v75 = int(_cfg_val_v75)
+                        elif isinstance(_cur_v75, float):
+                            _cfg_val_v75 = float(_cfg_val_v75)
+                        setattr(_cfg_obj_v75, _cfg_key_v75, _cfg_val_v75)
+                    except Exception:
+                        pass
 
         _p0 = time.perf_counter()
         instance._repair_if_needed()
@@ -204773,6 +205094,29 @@ class AdvancedSettings:
             # PATCH 31a: F601-FIX-VERSION
             # _version wird bereits weiter oben im Dict persistiert;
             # hier kein zweiter Eintrag (F601: repeated key literal).
+            # [FIX-v75] Config-Felder aus instance.config persistieren.
+            # Bisher beim Save verloren weil Config nested (settings.config)
+            # und nicht flach in AdvancedSettings.
+            "ENABLE_TIMED_TRANSCRIPTIONS": getattr(
+                getattr(self, "config", None),
+                "ENABLE_TIMED_TRANSCRIPTIONS",
+                ConfigDefaults.ENABLE_TIMED_TRANSCRIPTIONS,
+            ),
+            "ENABLE_TIMED_TRANSLATIONS": getattr(
+                getattr(self, "config", None),
+                "ENABLE_TIMED_TRANSLATIONS",
+                ConfigDefaults.ENABLE_TIMED_TRANSLATIONS,
+            ),
+            "SUBTITLE_BUFFER_SIZE": getattr(
+                getattr(self, "config", None),
+                "SUBTITLE_BUFFER_SIZE",
+                ConfigDefaults.SUBTITLE_BUFFER_SIZE,
+            ),
+            "MIN_TEXT_LENGTH": getattr(
+                getattr(self, "config", None),
+                "MIN_TEXT_LENGTH",
+                ConfigDefaults.MIN_TEXT_LENGTH,
+            ),
         }
 
     def save_to_file(self, filename: str = "dragon_advanced_settings.json") -> bool:
@@ -207750,7 +208094,14 @@ def _dump_effective_config() -> int:
         f"{raw_file_version if raw_file_version is not None else 'nicht vorhanden (→ 1)'}"
     )
 
-    expected_version = getattr(settings, "SETTINGS_VERSION", None) or 3
+    # [FIX-v73] Doctor-Anzeige: SETTINGS_VERSION existiert nicht auf settings.
+    # Die aktuelle Schema-Version ist CURRENT_SETTINGS_VERSION (ClassVar).
+    # Fallback: 4 (aktuell). Vorher: 3 (veraltet).
+    expected_version = (
+        getattr(settings, "CURRENT_SETTINGS_VERSION", None)
+        or getattr(settings, "SETTINGS_VERSION", None)
+        or 4
+    )
     print(f"  Code unterstützt bis:   v{expected_version}")
     if raw_file_version is not None and raw_file_version > expected_version:
         print(
@@ -210583,7 +210934,7 @@ def parse_arguments() -> argparse.Namespace:
             "  DW_LANGUAGE   = Default target language\n"
             "  DW_MODEL      = Default Whisper model\n"
             "  DW_URL        = Default URL to process\n"
-            "For more information, visit: https://github.com/your-repo/dragon-whisperer"
+            "For more information, visit: https://github.com/xecuterdiablo/DragonWhisperer"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -211087,7 +211438,23 @@ def main() -> int:
         return 0
 
     if args.sysinfo:
-        _log_debug_welcome_info(DEBUG_LEVEL, True, QUIET_MODE)
+        # [FIX-v74b] --sysinfo: DebugFilter blockt auch nach setLevel(DEBUG)
+        # (Filter hat eigenes Level=0). Loesung: log_debug() temporaer durch
+        # print() ersetzen. _log_debug_welcome_info ruft log_debug("welcome", ...)
+        # - mit dem Ersatz wird direkt auf stdout geschrieben.
+        _orig_log_debug_v74b = globals().get("log_debug")
+        def _sysinfo_print_v74b(component, msg, *args, **kwargs):
+            try:
+                text = (msg % args) if args else msg
+            except Exception:
+                text = f"{msg} {args}"
+            print(f"[{component}] {text}")
+        try:
+            globals()["log_debug"] = _sysinfo_print_v74b
+            _log_debug_welcome_info(3, True, QUIET_MODE)
+        finally:
+            if _orig_log_debug_v74b is not None:
+                globals()["log_debug"] = _orig_log_debug_v74b
         _log_phase("exit:sysinfo")
         return 0
 
